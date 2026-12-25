@@ -13,11 +13,25 @@ import { pageAtOffset, segmentForPage, segmentForPageOrGap } from "./core/anchor
 import { fileForPage, printedLabel, suggestedPageRange } from "./core/book-index";
 import { LineMap, type TextLayerProblem } from "./core/line-map";
 import { markdownTargetForPdf, pdfTargetForMarkdown } from "./core/line-sync";
-import { setCurrentPage } from "./editor-ext";
+import { setCurrentPage, setMarkdownHit } from "./editor-ext";
 import { PdfHighlighter, locateInSegment, selectionContext } from "./highlight";
+import type { SelectionContext } from "./core/collation/compare";
 import { locateSuspect, type SuspectLink } from "./core/link";
 import { locateLink } from "./core/suspects";
-import { editorViewOf, markdownGeometry, markdownPointAt, modeOf, parsedOf, parsedText, scrollMarkdownTo, scrollerOf } from "./markdown-pane";
+import {
+  clearReadingHighlight,
+  editorViewOf,
+  highlightReadingRange,
+  markdownGeometry,
+  markdownPointAt,
+  modeOf,
+  parsedOf,
+  parsedText,
+  readingHighlightVisible,
+  scrollMarkdownTo,
+  scrollerOf
+} from "./markdown-pane";
+import type { Parsed } from "./core/cm-sync";
 import { PdfSuggestModal } from "./modals";
 import { openBindDialog, openPagemarkDialog } from "./react-mount";
 import { applyPagemarks, planPagemarks } from "./core/pagemarks";
@@ -273,6 +287,8 @@ export class SyncController {
     // 滚动事件不冒泡，但在祖先上用捕获能收到：源码、实时预览、阅读三种视图切换时不用重挂
     this.listen(this.markdownDisposers, root, "scroll", onScroll, true);
     for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) this.listen(this.markdownDisposers, root, type, onInput, true);
+    // 在正文里点/选字：收掉 PDF 选字时打在正文上的高亮（接下来正文用自己的选区）
+    this.listen(this.markdownDisposers, root, "pointerdown", () => this.clearMarkdownHit(), true);
     this.listen(this.markdownDisposers, root, "mouseup", () => this.scheduleSelection(), false);
     this.listen(this.markdownDisposers, root, "keyup", (event) => {
       if ((event as KeyboardEvent).shiftKey) this.scheduleSelection();
@@ -388,6 +404,7 @@ export class SyncController {
   }
 
   private detachMarkdown(): void {
+    this.clearMarkdownHit();
     this.disposeMarkdown();
     this.setShade(null);
     this.markdownLeaf = null;
@@ -524,6 +541,7 @@ export class SyncController {
   }
 
   dispose(): void {
+    this.clearMarkdownHit();
     this.disposeMarkdown();
     this.disposePdf();
     this.setShade(null);
@@ -962,6 +980,8 @@ export class SyncController {
   /** 正文选中 → PDF 高亮 */
   async onMarkdownSelection(): Promise<boolean> {
     if (Date.now() < this.suppressSelectionUntil) return false;
+    // 正文自己开始选字了：PDF 选字时打在正文上的旧高亮收掉
+    this.clearMarkdownHit();
     const view = this.markdownView;
     if (!view || !this.book) return false;
     let text: string;
@@ -1007,21 +1027,56 @@ export class SyncController {
     return shown;
   }
 
-  /** PDF 上选字 → 正文选中 */
+  /** PDF 上选字 → 正文里标出对应文字（三种视图都画；不改焦点、不动 PDF 那边的选区） */
   async onPdfSelection(): Promise<boolean> {
     if (!this.settings.wordHighlight) return false;
     const pane = this.pdf;
     const selection = activeWindow.getSelection();
-    if (!pane || !selection || selection.isCollapsed || !selection.rangeCount) return false;
+    if (!pane || !selection || selection.isCollapsed || !selection.rangeCount) {
+      this.clearMarkdownHit();
+      return false;
+    }
     const range = selection.getRangeAt(0);
     const node = range.startContainer.instanceOf(HTMLElement) ? range.startContainer : range.startContainer.parentElement;
     const layer = node?.closest<HTMLElement>(".textLayer");
     const pageElement = node?.closest<HTMLElement>(".page[data-page-number]");
-    if (!layer || !pageElement || !pane.container?.contains(layer)) return false;
+    if (!layer || !pageElement || !pane.container?.contains(layer)) {
+      this.clearMarkdownHit();
+      return false;
+    }
     const query = selection.toString();
-    if (!query.trim()) return false;
+    if (!query.trim()) {
+      this.clearMarkdownHit();
+      return false;
+    }
     const page = Number(pageElement.dataset.pageNumber);
-    return this.selectInMarkdown(page, query, selectionContext(range, layer));
+    const found = await this.selectInMarkdown(page, query, selectionContext(range, layer));
+    if (!found) this.clearMarkdownHit();
+    return found;
+  }
+
+  /** 收掉 PDF 选字时打在正文上的高亮（实时预览、源码模式是编辑器装饰，阅读视图是 CSS 自定义高亮） */
+  private clearMarkdownHit(): void {
+    clearReadingHighlight();
+    const view = this.markdownView;
+    if (!view || modeOf(view) === "preview") return;
+    editorViewOf(view)?.dispatch({ effects: setMarkdownHit.of(null) });
+  }
+
+  /** 阅读视图里把 [from, to) 对应的字标出来：段落可能还没滚到/渲染出来，隔几帧再试；标上了也要确认真的落在可见区域 */
+  private async highlightInPreview(view: MarkdownView, parsed: Parsed, from: number, to: number, queries: string[], context: SelectionContext, point: { page: number; fraction: number }, ratio: number): Promise<boolean> {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      if (this.markdownView !== view) return false;
+      if (highlightReadingRange(view, parsed, from, to, queries, context)) {
+        if (readingHighlightVisible(view)) return true;
+        // 对上了但目标段不在可视区（阅读视图按需渲染，滚动可能还没到位）：清掉重来，并再滚一次
+        clearReadingHighlight();
+        scrollMarkdownTo(view, point, ratio);
+      }
+      await delay(60);
+    }
+    clearReadingHighlight();
+    return false;
   }
 
   /**
@@ -1052,10 +1107,15 @@ export class SyncController {
     const [from, to] = found;
     this.suppressSelectionUntil = Date.now() + 400;
     this.quiet.markdown.hold(this.settings.quietMs * 2);
+    this.clearMarkdownHit();
     if (modeOf(view) === "preview") {
       // 落在注释区（不在本页段里）时比例会超出 0–1，夹住
       const fraction = segment && segment.to > segment.from ? Math.min(1, Math.max(0, (from - segment.from) / (segment.to - segment.from))) : 0;
       scrollMarkdownTo(view, { page, fraction }, this.ratioFor("markdown"));
+      this.setCurrent(page);
+      this.refreshStatus(page);
+      // 阅读视图里没有可用的编辑器选区：用 CSS 自定义高亮按渲染出来的文字画（PDF 原文、源码这一段都试）
+      await this.highlightInPreview(view, parsed, from, to, [query, text.slice(from, to)], context, { page, fraction }, this.ratioFor("markdown"));
       return true;
     }
     const editor = view.editor;
@@ -1063,7 +1123,10 @@ export class SyncController {
     const cm = editorViewOf(view);
     if (cm) {
       const height = cm.scrollDOM.clientHeight;
-      cm.dispatch({ effects: EditorView.scrollIntoView(from, { y: "start", yMargin: height * this.ratioFor("markdown") }) });
+      // 编辑器自己的选区只有拿着焦点才画得出来（选字时焦点在 PDF 窗格），所以另加一层装饰标记
+      cm.dispatch({
+        effects: [setMarkdownHit.of({ from, to }), EditorView.scrollIntoView(from, { y: "start", yMargin: height * this.ratioFor("markdown") })]
+      });
     }
     this.setCurrent(page);
     this.setShade(this.settings.shadeStyle !== "off" ? page : null);

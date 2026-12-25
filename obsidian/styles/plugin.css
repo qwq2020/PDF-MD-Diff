@@ -85,6 +85,16 @@
   border-color: var(--text-accent);
 }
 
+/* ==== 逐字高亮：PDF 上选字 → 正文里对应的字（实时预览、源码模式用编辑器装饰标记，阅读视图用 CSS 自定义高亮） ==== */
+.aps-md-hit,
+::highlight(aps-md-hit) {
+  background-color: rgba(var(--color-orange-rgb), 0.32);
+}
+.theme-dark .aps-md-hit,
+.theme-dark ::highlight(aps-md-hit) {
+  background-color: rgba(var(--color-orange-rgb), 0.42);
+}
+
 /* ==== PDF 高亮 ==== */
 .aps-hl-layer {
   position: absolute;

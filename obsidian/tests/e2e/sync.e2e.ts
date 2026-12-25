@@ -504,6 +504,141 @@ describe("逐字高亮", function () {
     expect(String(result.selected).replace(/[\s\p{P}]/gu, "")).toBe(String(result.wanted).replace(/[\s\p{P}]/gu, ""));
     expect(result.file).toBe(FILE("03-論正統"));
   });
+
+  /** 在第 20 页文字层里程序化选中一段汉字并触发 PDF 选区回调（与「在 PDF 上选字」用例同法） */
+  async function selectOnPdfPage20(): Promise<{ ok: boolean; wanted: string; selected: string }> {
+    return browser.executeObsidian(async ({ app }) => {
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
+      await controller.jumpToPage(20);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const spans: HTMLElement[] = await controller.pdf.textSpans(20);
+      const isHan = (text: string) => /^[一-鿿]/.test(text);
+      const startIndex = spans.findIndex((el, i) => i > spans.length / 3 && isHan(el.textContent ?? ""));
+      if (startIndex === -1) return { ok: false, wanted: "", selected: "" };
+      let endIndex = startIndex;
+      let wanted = spans[startIndex].textContent ?? "";
+      while (wanted.length < 6 && endIndex + 1 < spans.length) wanted += spans[++endIndex].textContent ?? "";
+      const range = document.createRange();
+      range.setStart(spans[startIndex].firstChild!, 0);
+      range.setEnd(spans[endIndex].firstChild!, (spans[endIndex].textContent ?? "").length);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      wanted = selection.toString();
+      const ok = await controller.onPdfSelection();
+      return { ok, wanted, selected: String(controller.markdownView.editor.getSelection() ?? "") };
+    });
+  }
+
+  /** 正文窗格里自绘高亮（.aps-md-hit）的情况：装饰标记（编辑视图）与 CSS 自定义高亮（阅读视图）都认 */
+  async function markdownHitState(): Promise<{ marks: number; visible: number; text: string; cssHighlight: number; pdfSelection: string }> {
+    return browser.executeObsidian(() => {
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
+      const pane = controller.markdownView.contentEl as HTMLElement;
+      const paneRect = pane.getBoundingClientRect();
+      const inView = (r: DOMRect) => r.width > 1 && r.height > 1 && r.bottom > paneRect.top && r.top < paneRect.bottom;
+      const marks = [...pane.querySelectorAll<HTMLElement>(".aps-md-hit")];
+      const ranges: Range[] = [];
+      const cssHighlight = (CSS as any).highlights?.get("aps-md-hit") as Set<Range> | undefined;
+      if (cssHighlight) for (const range of cssHighlight) ranges.push(range);
+      const visibleRanges = ranges.filter((range) => inView(range.getBoundingClientRect()));
+      return {
+        marks: marks.length,
+        visible: marks.filter((el) => inView(el.getBoundingClientRect())).length + visibleRanges.length,
+        text: (marks.length ? marks.map((el) => el.textContent ?? "").join("") : ranges.map((range) => range.toString()).join("")),
+        cssHighlight: ranges.length,
+        pdfSelection: window.getSelection()?.toString() ?? ""
+      };
+    });
+  }
+
+  const hanOnly = (text: string) => text.replace(/[^\p{Script=Han}]/gu, "");
+
+  for (const mode of ["live", "source", "preview"] as const) {
+    it(`${mode === "preview" ? "阅读视图" : mode === "live" ? "实时预览" : "源码模式"}：PDF 选字后正文里对应的字有可见高亮，且不抢走 PDF 的选区`, async () => {
+      await setMode(mode);
+      await settle(500);
+      const sel = await selectOnPdfPage20();
+      expect(sel.ok).toBe(true);
+      await settle(mode === "preview" ? 700 : 400);
+      const hits = await markdownHitState();
+      if (mode === "preview") {
+        expect(hits.cssHighlight).toBeGreaterThan(0);
+      } else {
+        expect(hits.marks).toBeGreaterThan(0);
+      }
+      expect(hits.visible).toBeGreaterThan(0);
+      expect(hanOnly(hits.text)).toBe(hanOnly(sel.wanted));
+      // PDF 那边的原生选区还在：用户看不到高亮被「抢焦点」清掉
+      expect(hanOnly(hits.pdfSelection)).toContain(hanOnly(sel.wanted).slice(0, 4));
+      await setMode("live");
+      await settle(300);
+      // 回到编辑视图、或用户再点一下正文，旧的正文高亮应当消失
+      await browser.executeObsidian(async ({ app }) => {
+        (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.contentEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      });
+      await settle(200);
+      const after = await markdownHitState();
+      expect(after.marks).toBe(0);
+      expect(after.cssHighlight).toBe(0);
+    });
+  }
+
+  it("真实鼠标在 PDF 上拖选：实时预览里正文出现可见高亮，焦点与选区仍留在 PDF", async () => {
+    await setMode("live");
+    await settle(400);
+    // 测试库是全新的，插件会弹出首次引导；它盖在工作区上会挡住真实鼠标，先点「跳过」
+    await browser.executeObsidian(() => {
+      (document.querySelector<HTMLElement>(".aps-ob-skip"))?.click();
+    });
+    await browser.waitUntil(async () => browser.executeObsidian(() => !document.querySelector(".aps-dialog")), { timeout: 10_000, timeoutMsg: "首次引导没关掉" });
+    await settle(300);
+    const box = await browser.executeObsidian(async ({ app }) => {
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
+      await controller.jumpToPage(20);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const spans: HTMLElement[] = await controller.pdf.textSpans(20);
+      const view = controller.pdf.container.getBoundingClientRect();
+      const target = spans.find((el) => {
+        const r = el.getBoundingClientRect();
+        const han = (el.textContent ?? "").replace(/[^\u4e00-\u9fff]/g, "").length;
+        return han >= 8 && r.top > view.top + 40 && r.bottom < view.bottom - 40 && r.width > 80;
+      });
+      if (!target) return null;
+      const r = target.getBoundingClientRect();
+      return { x1: r.left + 2, x2: r.right - 2, y: r.top + r.height / 2, text: target.textContent ?? "" };
+    });
+    expect(box).not.toBeNull();
+    await browser.action("pointer", { parameters: { pointerType: "mouse" } })
+      .move({ x: Math.round(box!.x1), y: Math.round(box!.y) })
+      .down()
+      .pause(80)
+      .move({ x: Math.round(box!.x2), y: Math.round(box!.y), duration: 350 })
+      .pause(120)
+      .up()
+      .perform();
+    await settle(700);
+    const hits = await markdownHitState();
+    expect(hits.marks).toBeGreaterThan(0);
+    expect(hits.visible).toBeGreaterThan(0);
+    expect(hanOnly(hits.text).length).toBeGreaterThanOrEqual(2);
+    expect(hanOnly(box!.text)).toContain(hanOnly(hits.text));
+    const focus = await browser.executeObsidian(() => {
+      const active = document.activeElement as HTMLElement | null;
+      return { inPdfText: !!active?.closest(".textLayer"), selection: hanOnlySafe(window.getSelection()?.toString() ?? "") };
+      function hanOnlySafe(text: string) { return text.replace(/[^\p{Script=Han}]/gu, ""); }
+    });
+    expect(focus.inPdfText).toBe(true);
+    expect(focus.selection).toContain(hanOnly(hits.text));
+    // 收尾：清掉 PDF 里的选区、把焦点和活动标签还给正文，别把「点过 PDF」的状态带给后面的用例
+    await browser.executeObsidian(async ({ app }) => {
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
+      window.getSelection()?.removeAllRanges();
+      controller.markdownView.contentEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      app.workspace.setActiveLeaf(controller.markdownLeaf, { focus: true });
+    });
+    await settle(400);
+  });
 });
 
 describe("实时预览的页码标签与当前页底色", function () {

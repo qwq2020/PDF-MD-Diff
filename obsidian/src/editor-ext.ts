@@ -14,6 +14,27 @@ import type { ShadeStyle } from "./settings";
 export const setCurrentPage = StateEffect.define<number | null>();
 /** 设置改了（标签开关、标示样式）：让标签与标示重画 */
 export const refreshLabels = StateEffect.define<null>();
+/**
+ * 逐字高亮：PDF 上选字 → 正文里对应的字标出来（实时预览、源码模式）。
+ * 不用编辑器自己的选区：选区只有编辑器拿着焦点（原生选区在编辑器里）才画得出来，
+ * 在 PDF 上选字时焦点和原生选区都在 PDF 窗格，程序设的选区看不见。这里改成装饰标记，不抢焦点。
+ */
+export const setMarkdownHit = StateEffect.define<{ from: number; to: number } | null>();
+
+const markdownHit = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, transaction) {
+    if (transaction.docChanged) return Decoration.none;
+    for (const effect of transaction.effects) {
+      if (!effect.is(setMarkdownHit)) continue;
+      const value = effect.value;
+      if (!value || value.to <= value.from || value.from < 0 || value.to > transaction.state.doc.length) return Decoration.none;
+      return Decoration.set([Decoration.mark({ class: "aps-md-hit" }).range(value.from, value.to)]);
+    }
+    return deco;
+  },
+  provide: (field) => EditorView.decorations.from(field)
+});
 
 /** 当前页：控制器经 setCurrentPage 设 */
 const currentPage = StateField.define<number | null>({
@@ -124,5 +145,5 @@ export function editorExtensions(options: EditorExtensionOptions): Extension[] {
     markers: (view) => shadeMarkers(view, options.shade()),
     update: (update) => update.docChanged || update.viewportChanged || update.geometryChanged || update.selectionSet || refreshed(update) || update.startState.field(currentPage, false) !== update.state.field(currentPage, false)
   });
-  return [currentPage, shade, labels];
+  return [currentPage, markdownHit, shade, labels];
 }

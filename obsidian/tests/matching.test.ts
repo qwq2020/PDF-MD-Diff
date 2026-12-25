@@ -41,6 +41,23 @@ describe("matchSegmentSlices", () => {
       { segIdx: 2, startOffset: 0, endOffset: 4 }
     ]);
   });
+
+  it("matches a PDF selection carrying (2)/(3) footnote marks to markdown with [^2]/[^3]", () => {
+    const md = "国民党新军阀蒋桂冯阎四派[^2]，在北京天津没有打下以前，有一个对张作霖[^3]的临时的团结。北京天津打下以后，这个团结立即解散，变为四派内部激烈斗争的局面，蒋桂两派且在酝酿战争中。";
+    const pdf = "国民党新军阀蒋桂冯阎四派(2)，在北京天津没有打下以前，有一个对张作霖(3)的临时的团结。北京天津打下以后，这个团结立即解散，变为四派内部激烈斗争的局面，蒋桂两派且在酝酿战争中。";
+    // 源码一侧（含 [^2] 标记）
+    const source = matchSegmentSlices([md], pdf);
+    expect(source?.slices).toHaveLength(1);
+    expect(md.slice(source!.slices[0].startOffset, source!.slices[0].endOffset)).toBe(md.slice(0, -1));
+    // 阅读视图渲染出来的文字节点（脚注标号渲染成上标 2、3）
+    const dom = ["国民党新军阀蒋桂冯阎四派", "2", "，在北京天津没有打下以前，有一个对张作霖", "3", "的临时的团结。北京天津打下以后，这个团结立即解散，变为四派内部激烈斗争的局面，蒋桂两派且在酝酿战争中。"];
+    const rendered = matchSegmentSlices(dom, pdf);
+    expect(rendered?.slices.map((slice) => slice.segIdx)).toEqual([0, 1, 2, 3, 4]);
+    // 用源码这一段去对渲染文字也能对上（疑字链接等没有 PDF 原文时走这条）
+    const fromSource = matchSegmentSlices(dom, md);
+    expect(fromSource?.slices.length).toBeGreaterThan(0);
+    expect(fromSource?.slices[0]).toEqual({ segIdx: 0, startOffset: 0, endOffset: dom[0].length });
+  });
 });
 
 describe("mergeLineBoxes", () => {
