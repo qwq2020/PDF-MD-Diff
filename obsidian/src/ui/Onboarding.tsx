@@ -168,7 +168,7 @@ export function Onboarding(props: OnboardingProps): ReactElement {
           ))}
         </div>
       ) : (
-        <p className="aps-hint">库里还没有配了 PDF 的书。用 book2md1012 导入一本，或打开笔记后在工具条的 ⋯ 菜单里绑定 PDF。</p>
+        <p className="aps-hint">库里还没有配了 PDF 的书。用 pdf-book2md 导入一本，或打开笔记后在工具条的 ⋯ 菜单里绑定 PDF。</p>
       )}
     </div>
   ];
@@ -188,7 +188,7 @@ export function Onboarding(props: OnboardingProps): ReactElement {
             render={<motion.div initial={{ opacity: 0, y: 8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={SPRING} />}
           >
             <div className="aps-ob-head">
-              <Dialog.Title className="aps-dialog-title">欢迎使用 PDF Sync Markdown</Dialog.Title>
+              <Dialog.Title className="aps-dialog-title">欢迎使用 PDF-MD Diff</Dialog.Title>
               <span className="aps-ob-steps">第 {step + 1} 步，共 {STEPS.length} 步：{STEPS[step]}</span>
             </div>
             <div className="aps-ob-grid">

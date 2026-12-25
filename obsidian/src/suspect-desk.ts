@@ -3,11 +3,11 @@
  * 正文（那个字，打开着就走编辑器、可以 Ctrl+Z 撤回）、疑字清单（勾上或记存疑）、AI 校注（补一行）。
  * 每一处都是用户逐条点了才写；定位对不上原样的不写，提示去正文手改。
  */
-import { MarkdownView, Notice, TFile, TFolder, type App } from "obsidian";
-import { findNote } from "./pairing";
+import { MarkdownView, Notice, TFile, type App } from "obsidian";
+import { findNote, type Book } from "./pairing";
 import type { SyncController } from "./controller";
 import { editorViewOf, modeOf, parsedText } from "./markdown-pane";
-import { appendNote, asNow, bookNameOf, clearInList, EMPTY_MARK, locateItem, markInList, notesPathFor, parseSuspectList, pickSidecar, removeNotes, today, type SuspectItem } from "./core/suspects";
+import { appendNote, asNow, bookNameOf, clearInList, EMPTY_MARK, listPathFor, locateItem, markInList, notesPathFor, parseSuspectList, removeNotes, today, type SuspectItem } from "./core/suspects";
 import { pushSuspectMarks, type SuspectMark } from "./suspect-ext";
 import type { SuspectCard } from "./ui";
 
@@ -17,17 +17,13 @@ export interface SuspectDeskHost {
   marksEnabled: () => boolean;
 }
 
+function shown(text: string): string {
+  return text || EMPTY_MARK;
+}
+
 /** 条目的稳定键：有编号用编号，否则用行号（只在这份清单里有效） */
 export function keyOf(item: SuspectItem): string {
   return item.id ?? `line:${item.line}`;
-}
-
-function fileNames(folder: TFolder): string[] {
-  return folder.children.filter((child) => child instanceof TFile).map((child) => child.name);
-}
-
-function shown(text: string): string {
-  return text || EMPTY_MARK;
 }
 
 export class SuspectDesk {
@@ -59,18 +55,16 @@ export class SuspectDesk {
   async follow(): Promise<void> {
     const book = this.host.controller.book;
     if (!book) return;
-    const list = this.findList(book.root);
+    const list = this.findList(book);
     if (list?.path === this.list?.path) return;
     this.list = list;
     await this.reload();
   }
 
-  private findList(root: string): TFile | null {
-    const folder = root ? this.app.vault.getAbstractFileByPath(root) : this.app.vault.getRoot();
-    if (!(folder instanceof TFolder)) return null;
-    const name = pickSidecar(fileNames(folder), "list");
-    const list = name ? folder.children.find((child) => child.name === name) : null;
-    return list instanceof TFile ? list : null;
+  /** 这本书的清单在约定位置：<书文件夹>/读书笔记/<书名>_疑字清单.md */
+  private findList(book: Book): TFile | null {
+    const file = this.app.vault.getAbstractFileByPath(listPathFor(book.root, book.pdf.basename));
+    return file instanceof TFile ? file : null;
   }
 
   async reload(): Promise<void> {
@@ -97,7 +91,7 @@ export class SuspectDesk {
   }
 
   /**
-   * 原页截图：清单里可能写库内完整路径，也可能是只有文件名的 ![[C00224.png]]（图在 _数据/疑字图/ 里）。
+   * 原页截图：清单里可能写库内完整路径，也可能是只有文件名的 ![[C00224.png]]（图在 读书笔记/疑字图/ 里）。
    * 先按路径找，找不到再按 Obsidian 解析链接的规矩从清单所在处找。
    */
   private imageFile(link: string | null): TFile | null {
@@ -255,7 +249,7 @@ export class SuspectDesk {
 
   /** 校注：先删这一条的旧行；chosen 不为 null 时再补一行（原字是清单上的现字，即这条的净改动） */
   private async writeNotes(list: TFile, item: SuspectItem, note: TFile | null, chosen: string | null): Promise<void> {
-    const path = notesPathFor(list.path, list.parent ? fileNames(list.parent) : []);
+    const path = notesPathFor(list.path);
     const row = chosen === null ? null : { id: item.id, page: item.link.page, file: note?.name ?? item.link.file, from: item.link.text, to: chosen };
     const existing = this.app.vault.getAbstractFileByPath(path);
     if (existing instanceof TFile) {

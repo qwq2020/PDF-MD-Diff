@@ -50,14 +50,14 @@ async function frontmatterPdf(path: string): Promise<string | null> {
 }
 
 async function bookPdf(): Promise<string | null> {
-  return browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.book?.pdf.path ?? null);
+  return browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.book?.pdf.path ?? null);
 }
 
 describe("配对失效：提示与修复", function () {
   before(async function () {
     await windowSize(1600, 1000);
     await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.onboarded = true;
       await plugin.saveSettings();
     });
@@ -85,7 +85,7 @@ describe("配对失效：提示与修复", function () {
     await renameOnDisk(`${BOOK}/新史學-改名.pdf`, `${BOOK}/又改了.pdf`);
     await settle(1500);
     await clearNotices();
-    await obsidianPage.openFile(FILE("新史學"));
+    await obsidianPage.openFile(FILE("00-可跳转目录"));
     await settle(500);
     await openBookFile(FILE("02-史學之界說"));
     expect(await bookPdf()).toBe(`${BOOK}/又改了.pdf`);
@@ -101,7 +101,7 @@ describe("配对失效：提示与修复", function () {
     // 新名字与文件夹都对不上：挪动提示（笔记还指着旧名）与打开时的「找不到」二选一都算提示到了
     await settle(1500);
     await clearNotices();
-    await obsidianPage.openFile(FILE("新史學"));
+    await obsidianPage.openFile(FILE("00-可跳转目录"));
     await settle(500);
     await obsidianPage.openFile(FILE("03-論正統"));
     await browser.waitUntil(async () => (await offers()).some((offer) => offer.text.includes("找不到这本书的 PDF")),

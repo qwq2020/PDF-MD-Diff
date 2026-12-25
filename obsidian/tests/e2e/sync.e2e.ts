@@ -7,7 +7,7 @@ import { FILE, openBookFile, points, SCREENSHOTS, setMode, settle, windowSize } 
 /** 模拟用户在正文里滚：先发一次滚轮（让正文领跑），再把滚动容器滚到总高的 ratio 处 */
 async function userScrollMarkdown(ratio: number): Promise<void> {
   await browser.executeObsidian(({ app }, r) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     const scroller: HTMLElement = controller.scroller;
     scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
     scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) * r;
@@ -17,7 +17,7 @@ async function userScrollMarkdown(ratio: number): Promise<void> {
 /** 模拟用户在 PDF 上滚到第 page 页的 fraction 处（落在基准线上） */
 async function userScrollPdf(page: number, fraction: number): Promise<void> {
   await browser.executeObsidian(({ app }, p, f) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     const container: HTMLElement = controller.pdf.container;
     container.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
     const pageEl = container.querySelector<HTMLElement>(`.page[data-page-number="${p}"]`)!;
@@ -38,7 +38,7 @@ async function crumbsText(): Promise<string> {
 
 async function scrollTops(): Promise<[number, number]> {
   return browser.executeObsidian(({ app }) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     return [Math.round(controller.scroller.scrollTop), Math.round(controller.pdf.container.scrollTop)] as [number, number];
   });
 }
@@ -48,7 +48,7 @@ describe("配对与书内索引", function () {
     await windowSize(1600, 1000);
     // 本文件不测首次引导（onboarding.e2e.ts 测）：先标成已引导过，免得引导窗挡住后面的操作
     await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.onboarded = true;
       await plugin.saveSettings();
     });
@@ -57,7 +57,7 @@ describe("配对与书内索引", function () {
 
   it("多文件书：四个文件同属一本，各管各的页；三种配对来源都认", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const book = controller.book;
       const resolve = async (path: string) => (await controller.pairer.resolve(app.vault.getAbstractFileByPath(path)))?.source ?? null;
       return {
@@ -67,7 +67,7 @@ describe("配对与书内索引", function () {
         sources: [
           await resolve("新史學/01-中國之舊史.md"),
           await resolve("新史學/03-論正統.md"),
-          await resolve("新史學/新史學.md")
+          await resolve("新史學/00-可跳转目录.md")
         ],
         pageCount: controller.pdf.pageCount
       };
@@ -79,14 +79,14 @@ describe("配对与书内索引", function () {
       ["新史學/01-中國之舊史.md", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
       ["新史學/02-史學之界說.md", [12, 13, 14, 15, 16]],
       ["新史學/03-論正統.md", [17, 18, 19, 20, 21, 22, 23]],
-      ["新史學/新史學.md", []]
+      ["新史學/00-可跳转目录.md", []]
     ]);
     expect(info.sources).toEqual(["frontmatter", "book.json", "book.json"]);
   });
 
   it("PDF 默认开在左边，正文在右", async () => {
     const order = await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       return [controller.pdf.leaf.view.containerEl.getBoundingClientRect().left, controller.markdownView.containerEl.getBoundingClientRect().left];
     });
     expect(order[0]).toBeLessThan(order[1]);
@@ -94,7 +94,7 @@ describe("配对与书内索引", function () {
 
   it("在 PDF 那组标签里打开笔记：不关用户的 PDF 标签，在笔记旁边另开一个看得见的", async () => {
     const result = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const original = controller.pdf.leaf;
       app.workspace.setActiveLeaf(original, { focus: true });
       const file = app.vault.getAbstractFileByPath("新史學/01-中國之舊史.md");
@@ -117,7 +117,7 @@ describe("配对与书内索引", function () {
 
   it("跨文件跳页：跳到第 20 页自动打开第三章，跳回第 1 页打开第一章", async () => {
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(20);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(20);
     });
     await settle(800);
     let now = await points();
@@ -125,7 +125,7 @@ describe("配对与书内索引", function () {
     expect(now.pdf?.page).toBe(20);
     expect(now.markdown?.page).toBe(20);
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(1);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(1);
     });
     await settle(800);
     now = await points();
@@ -135,7 +135,7 @@ describe("配对与书内索引", function () {
 
   it("◀ ▶ 两边一起翻（跨文件也跟着换）", async () => {
     await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       await controller.jumpToPage(11);
       await controller.step(1);
     });
@@ -183,7 +183,7 @@ function sharesRun(a: string, b: string, n = 4): boolean {
 /** 正文基准线处那个字前后各 30 字 */
 async function markdownAtBaseline(): Promise<string> {
   return browser.executeObsidian(({ app }) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     const point = controller.markdownPoint();
     const text: string = controller.markdownView.data;
     return point ? text.slice(Math.max(0, point.offset - 30), point.offset + 30) : "";
@@ -193,7 +193,7 @@ async function markdownAtBaseline(): Promise<string> {
 /** PDF 基准线压着的那一行字（文字层里与基准线最近的一行 span） */
 async function pdfLineAtBaseline(): Promise<string> {
   return browser.executeObsidian(({ app }) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     const container: HTMLElement = controller.pdf.container;
     const rect = container.getBoundingClientRect();
     const y = rect.top + rect.height * controller.ratioFor("pdf");
@@ -243,7 +243,7 @@ describe("逐行对齐", function () {
   it("滚 PDF：正文把同一行带到阅读线上", async () => {
     await setMode("live");
     const wanted = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       await controller.jumpToPage(20);
       await new Promise((resolve) => setTimeout(resolve, 600));
       const container: HTMLElement = controller.pdf.container;
@@ -276,12 +276,12 @@ describe("当前页底色按页起止", function () {
 
   it("从本页锚点那个字起涂、到下一页锚点止，锚点夹在段中也一样", async () => {
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(19);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(19);
     });
     await settle(700);
     // 第 19 页的锚点夹在段中：底色第一块从它的标签左缘起，不从行首起
     const start = await browser.executeObsidian(({ app }) => {
-      const root: HTMLElement = (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.contentEl;
+      const root: HTMLElement = (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.contentEl;
       const marks = [...root.querySelectorAll<HTMLElement>(".aps-page-shade .aps-current-page")].map((el) => el.getBoundingClientRect());
       const first = marks.reduce<DOMRect | null>((high, box) => (!high || box.top < high.top ? box : high), null);
       const label = root.querySelector<HTMLElement>('.aps-page-label[data-page="19"]')?.getBoundingClientRect() ?? null;
@@ -293,7 +293,7 @@ describe("当前页底色按页起止", function () {
     expect(start.first!.top).toBeLessThan(start.label!.bottom);
     // 把第 20 页的锚点挪到阅读线下面（视口 60% 处）：阅读线仍在第 19 页里，19 页的末尾与 20 页的开头同屏
     await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const scroller: HTMLElement = controller.scroller;
       const label = scroller.querySelector<HTMLElement>('.aps-page-label[data-page="20"]');
       const rect = scroller.getBoundingClientRect();
@@ -302,7 +302,7 @@ describe("当前页底色按页起止", function () {
     });
     await settle(700);
     const shape = await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const view = controller.markdownView;
       const root: HTMLElement = view.contentEl;
       const marks = [...root.querySelectorAll<HTMLElement>(".aps-page-shade .aps-current-page")].map((el) => el.getBoundingClientRect());
@@ -325,14 +325,14 @@ describe("当前页底色按页起止", function () {
 
   it("「左侧竖条」样式：只画一根竖条，从本页锚点那一行到下一页锚点那一行", async () => {
     const setStyle = (style: string) => browser.executeObsidian(({ app }, value) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.shadeStyle = value;
       plugin.settingsChanged();
     }, style);
     await setStyle("bar");
     await settle(400);
     const bar = await browser.executeObsidian(({ app }) => {
-      const root: HTMLElement = (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.contentEl;
+      const root: HTMLElement = (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.contentEl;
       const bars = [...root.querySelectorAll<HTMLElement>(".aps-page-shade .aps-current-page-bar")].map((el) => el.getBoundingClientRect());
       const next = root.querySelector<HTMLElement>('.aps-page-label[data-page="20"]')?.getBoundingClientRect() ?? null;
       return { tints: root.querySelectorAll(".aps-page-shade .aps-current-page").length, bars: bars.map((box) => ({ width: box.width, height: box.height, bottom: box.bottom })), next: next && { top: next.top, bottom: next.bottom } };
@@ -346,20 +346,6 @@ describe("当前页底色按页起止", function () {
     // 竖条下端在第 20 页锚点那一行（或它上一行，标签被挤到行首时）
     expect(bar.bars[0].bottom).toBeLessThanOrEqual(bar.next!.bottom + 2);
     expect(bar.bars[0].bottom).toBeGreaterThan(bar.next!.top - 40);
-  });
-});
-
-describe("旧格式（只有印刷页锚点）", function () {
-  it("第 1 版 book.json 的偏移换算物理页：滚正文，PDF 跟到同一页", async () => {
-    await openBookFile("旧格式/旧格式.md");
-    await setMode("live");
-    const pages = await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.book.index.files[0].pages);
-    expect(pages.slice(0, 3)).toEqual([12, 13, 14]);
-    await userScrollMarkdown(0.5);
-    await settle(700);
-    const now = await points();
-    expect(now.markdown).not.toBeNull();
-    expect(now.pdf?.page).toBe(now.markdown!.page);
   });
 });
 
@@ -397,7 +383,7 @@ describe("双向联动", function () {
 
   it("PDF 标签里打开过别的文件再切回来、正文标签里点开过 PDF 再回来：两边照样跟随", async () => {
     const swap = async (side: "pdf" | "markdown") => browser.executeObsidian(async ({ app }, which) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       // 照平常用法只留一个 PDF 标签（前面的用例多开了几个；多个时插件会改接另一个，那也对，但这里要看同一个标签）
       for (const extra of app.workspace.getLeavesOfType("pdf")) if (extra !== controller.pdf.leaf) extra.detach();
@@ -427,7 +413,7 @@ describe("双向联动", function () {
 
   it("关掉双向：手动翻 PDF 时正文不动，PDF 也不被正文拽回；回到正文一滚就恢复跟随", async () => {
     await browser.executeObsidian(({ app }) => {
-      (app as any).plugins.plugins["aihistory-pdf-sync"].settings.bidirectional = false;
+      (app as any).plugins.plugins["pdf-md-diff"].settings.bidirectional = false;
     });
     const before = await scrollTops();
     await userScrollPdf(2, 0.3);
@@ -436,7 +422,7 @@ describe("双向联动", function () {
     expect(after[0]).toBe(before[0]);
     // 正文被动重排（不是用户输入）触发滚动事件：PDF 不该被拽回
     await browser.executeObsidian(({ app }) => {
-      const scroller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller.scroller as HTMLElement;
+      const scroller = (app as any).plugins.plugins["pdf-md-diff"].controller.scroller as HTMLElement;
       scroller.dispatchEvent(new Event("scroll"));
     });
     await settle(400);
@@ -446,7 +432,7 @@ describe("双向联动", function () {
     const now = await points();
     expect(now.pdf?.page).toBe(now.markdown?.page);
     await browser.executeObsidian(({ app }) => {
-      (app as any).plugins.plugins["aihistory-pdf-sync"].settings.bidirectional = true;
+      (app as any).plugins.plugins["pdf-md-diff"].settings.bidirectional = true;
     });
   });
 });
@@ -460,7 +446,7 @@ describe("逐字高亮", function () {
   it("选中正文一句：PDF 第 19 页高亮正好盖住这些字", async () => {
     const phrase = "而果誰爲正而誰爲僞也";
     const ok = await browser.executeObsidian(async ({ app }, text) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const editor = controller.markdownView.editor;
       const from = editor.getValue().indexOf(text);
       editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + text.length));
@@ -494,7 +480,7 @@ describe("逐字高亮", function () {
 
   it("在 PDF 上选字：正文选中同一段字", async () => {
     const result = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       await controller.jumpToPage(20);
       const spans: HTMLElement[] = await controller.pdf.textSpans(20);
       // 从某个以汉字开头的 span 起，连着往后选，凑够 6 个字（知网 PDF 常把一行拆成很多小 span）
@@ -528,7 +514,7 @@ describe("实时预览的页码标签与当前页底色", function () {
   it("实时预览：锚点显示成「页 · p.印刷页」小标签，当前页有底色；源码视图不显示标签", async () => {
     await setMode("live");
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(13);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(13);
     });
     await settle(600);
     const live = await browser.executeObsidian(() => ({
@@ -539,7 +525,7 @@ describe("实时预览的页码标签与当前页底色", function () {
     expect(live.shaded).toBeGreaterThan(0);
     await browser.saveScreenshot(`${SCREENSHOTS}/04-页码标签与底色.png`);
     const clicked = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       // PDF 先翻到第 1 页，再点正文里第 13 页的标签
       controller.pdf.scrollTo({ page: 1, fraction: 0 }, 0);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -551,7 +537,7 @@ describe("实时预览的页码标签与当前页底色", function () {
     await settle(600);
     expect((await points()).pdf?.page).toBe(clicked);
     await setMode("source");
-    const source = await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.contentEl.querySelectorAll(".aps-page-label").length);
+    const source = await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.contentEl.querySelectorAll(".aps-page-label").length);
     expect(source).toBe(0);
     await setMode("live");
   });
@@ -561,14 +547,14 @@ describe("工具条", function () {
   before(async function () {
     await openBookFile(FILE("02-史學之界說"));
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(13);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(13);
     });
     await settle(600);
   });
 
   it("默认停靠在正文窗格顶部：窗格里垫了等高空白，工具条正好盖在上面；显示页码、印刷页、章名、进度线", async () => {
     const info = await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const bar = document.querySelector<HTMLElement>(".aps-toolbar")!;
       const content = controller.markdownView.containerEl.querySelector(":scope > .view-content") as HTMLElement;
       const spacer = content.previousElementSibling as HTMLElement;
@@ -610,7 +596,7 @@ describe("工具条", function () {
     expect(now.pdf?.page).toBe(20);
     expect(now.file).toBe(FILE("03-論正統"));
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(13);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(13);
     });
     await settle(600);
   });
@@ -628,20 +614,23 @@ describe("工具条", function () {
         focusInSearch: document.activeElement?.classList.contains("aps-ol-search") ?? false,
         level: row.querySelector(".aps-ol-lv")?.textContent,
         page: row.querySelector(".aps-ol-pg")?.textContent,
-        rows: [...document.querySelectorAll(".aps-ol-item")].map((el) => el.querySelector(".aps-ol-text")?.textContent)
+        rows: [...document.querySelectorAll(".aps-ol-item")].map((el) => el.querySelector(".aps-ol-text")?.textContent),
+        files: [...document.querySelectorAll(".aps-outline-pop .aps-ol-file:not(.aps-col .aps-ol-file)")].map((el) => el.textContent)
       };
     });
     expect(opened.focusInSearch).toBe(true);
     expect(opened.level).toBe("H1");
     expect(opened.page).toMatch(/^(p\.8|第8页)$/);
-    // 当前就在最上一级：没有临时展开什么
-    expect(opened.rows).toEqual(["史學之界說"]);
+    // 整本书的目录：00-可跳转目录（没有标题，补一行文件节点）排最前，三章顶层标题平铺、各自收起
+    expect(opened.rows).toEqual(["00-可跳转目录", "校訂說明", "目錄", "中國之舊史", "史學之界說", "論正統"]);
+    // 换文件处有淡色文件名；00-可跳转目录的文件节点本身已写文件名，不重复标
+    expect(opened.files).toEqual(["01-中國之舊史.md", "02-史學之界說.md", "03-論正統.md"]);
     await here.$(".aps-ol-tw").click();
     const notes = await browser.$('//*[contains(@class,"aps-ol-item")][.//span[text()="注释"]]');
     await notes.waitForDisplayed();
     // 点 ▸ 不跳页，展开记进这本书
     const remembered = await browser.executeObsidian(({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       return { page: plugin.controller.currentPage, manual: Object.values(plugin.settings.outlineBooks[plugin.controller.book.pdf.path]?.manual ?? {}) };
     });
     expect(remembered.page).toBe(13);
@@ -650,7 +639,7 @@ describe("工具条", function () {
     await notes.click();
     await settle(900);
     const info = await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const view = controller.markdownView;
       const text: string = view.editor.getValue();
       const cm = view.editor.cm;
@@ -709,14 +698,14 @@ describe("工具条", function () {
     await browser.$("button=全部收起").click();
     await settle(200);
     const collapsed = await browser.executeObsidian(({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       return { rows: document.querySelectorAll(".aps-ol-item").length, state: plugin.settings.outlineBooks[plugin.controller.book.pdf.path] };
     });
-    expect(collapsed.rows).toBe(1);
+    expect(collapsed.rows).toBe(6);
     expect(collapsed.state).toEqual({ depth: 0, manual: {} });
     // 钉住：点了标题菜单不关
     await browser.$('.aps-outline-pop [aria-label="钉住"]').click();
-    await browser.$(".aps-outline-pop .aps-ol-item .aps-ol-text").click();
+    await browser.$('//*[contains(@class,"aps-ol-item")][.//span[text()="史學之界說"]]').click();
     await settle(900);
     expect(await browser.$(".aps-outline-pop").isDisplayed()).toBe(true);
     expect(await crumbsText()).toBe("史學之界說");
@@ -724,12 +713,12 @@ describe("工具条", function () {
     await browser.keys(["Escape"]);
     await settle(300);
     expect(await browser.$(".aps-outline-pop").isExisting()).toBe(false);
-    expect(await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].settings.outlinePinned)).toBe(false);
+    expect(await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].settings.outlinePinned)).toBe(false);
   });
 
   it("标题菜单换成分栏：每级一栏，点有下级的往右展开，点没有下级的跳过去", async () => {
     await browser.executeObsidian(({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.outlineStyle = "columns";
       plugin.settingsChanged();
     });
@@ -737,13 +726,13 @@ describe("工具条", function () {
     await browser.$(".aps-toolbar .aps-crumb").click();
     await browser.$(".aps-outline-pop .aps-cols").waitForDisplayed();
     const columns = async () => browser.execute(() => [...document.querySelectorAll(".aps-col")].map((col) => [...col.querySelectorAll(".aps-ol-text")].map((el) => el.textContent)));
-    expect(await columns()).toEqual([["史學之界說"], ["注释"]]);
+    expect(await columns()).toEqual([["00-可跳转目录", "校訂說明", "目錄", "中國之舊史", "史學之界說", "論正統"], ["注释"]]);
     await browser.saveScreenshot(`${SCREENSHOTS}/07-分栏.png`);
     await browser.$('//*[contains(@class,"aps-col-item")][.//span[text()="注释"]]').click();
     await settle(900);
     expect(await crumbsText()).toBe("史學之界說›注释");
     await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.outlineStyle = "tree";
       plugin.settingsChanged();
       await plugin.controller.jumpToPage(13);
@@ -753,7 +742,7 @@ describe("工具条", function () {
 
   it("分段开关：双向 / 单向 / 暂停 切换联动方式，选中底色跟着走；暂停时收起阅读线", async () => {
     const pick = async (label: string) => browser.executeObsidian(async ({ app }, text) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const segment = [...document.querySelectorAll<HTMLElement>(".aps-segment")].find((el) => el.textContent === text)!;
       segment.click();
       await new Promise((resolve) => setTimeout(resolve, 400));
@@ -768,7 +757,7 @@ describe("工具条", function () {
 
   it("关掉 PDF：自动暂停，工具条换成「打开 PDF」，回到正文也不自动开；点它开回来并恢复双向；关了再选单向也会开", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       const controller = plugin.controller;
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       const snap = () => ({
@@ -817,7 +806,7 @@ describe("工具条", function () {
 
   it("溢出菜单：缩放、配对 PDF 名", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const before = controller.pdf.scale;
       const trigger = document.querySelector<HTMLElement>('.aps-toolbar [aria-label="更多：缩放、配对 PDF"]')!;
       trigger.click();
@@ -840,7 +829,7 @@ describe("工具条", function () {
 
   it("溢出菜单里的「打开笔记时自动开 PDF」：默认开，点了记进设置", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       const before = plugin.settings.autoOpen;
       document.querySelector<HTMLElement>('.aps-toolbar [aria-label="更多：缩放、配对 PDF"]')!.click();
@@ -874,12 +863,12 @@ describe("工具条", function () {
       return { last, tab };
     });
     expect(info.last).toContain("插件设置");
-    expect(info.tab).toBe("aihistory-pdf-sync");
+    expect(info.tab).toBe("pdf-md-diff");
   });
 
   it("拖出来悬浮、拖近 PDF 窗格顶部吸附过去；位置记进设置", async () => {
     const drag = async (toX: number, toY: number | "pdf-top") => browser.executeObsidian(async ({ app }, x, y) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const handle = document.querySelector<HTMLElement>(".aps-toolbar .aps-grip")!;
       const start = handle.getBoundingClientRect();
       const fire = (target: EventTarget, type: string, cx: number, cy: number) =>
@@ -930,13 +919,13 @@ describe("工具条", function () {
     expect(snapped.classes).toContain("aps-docked");
     expect(snapped.state).toMatchObject({ mode: "docked", dock: "pdf" });
     const pdfTop = await browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const content = controller.pdf.leaf.view.containerEl.querySelector(":scope > .view-content") as HTMLElement;
       return (content.previousElementSibling as HTMLElement).getBoundingClientRect().top;
     });
     expect(Math.abs(snapped.rect.top - (pdfTop + 6))).toBeLessThan(3);
     expect(await browser.executeObsidian(() => document.querySelectorAll(".aps-dock-zone").length)).toBe(0);
-    const saved = await browser.executeObsidian(async ({ app }) => (await (app as any).plugins.plugins["aihistory-pdf-sync"].loadData()).toolbar);
+    const saved = await browser.executeObsidian(async ({ app }) => (await (app as any).plugins.plugins["pdf-md-diff"].loadData()).toolbar);
     expect(saved).toMatchObject({ mode: "docked", dock: "pdf" });
   });
 
@@ -968,7 +957,7 @@ describe("工具条", function () {
     expect(info.expanded).toBe(true);
     // 放回默认（正文顶部），后面的截图用
     await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.toolbar = { mode: "docked", dock: "markdown", x: 120, y: 120, collapsed: false };
       await plugin.saveSettings();
       plugin.settingsChanged();
@@ -978,7 +967,7 @@ describe("工具条", function () {
 
   it("减少动效：收起照常，但一律瞬切（下一帧宽度就是终值）", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       plugin.settings.reducedMotion = true;
       plugin.settingsChanged();
@@ -1008,7 +997,7 @@ describe("工具条", function () {
 
   it("复制本页修订请求：带绝对路径、页码、印刷页", async () => {
     const request = await browser.executeObsidian(async ({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       await controller.jumpToPage(13);
       const text: string = await controller.copyRevisionRequest();
       const clipboard = (window as any).require("electron").clipboard.readText();
@@ -1023,10 +1012,10 @@ describe("工具条", function () {
 describe("疑字清单链接", function () {
   it("obsidian:// 链接：打开文件、在该页用 ctx 消歧选中现字，PDF 翻到该页并高亮", async () => {
     const result = await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
-      // Obsidian 收到 obsidian://aihistory-pdf-sync?... 时调的就是这个处理函数
-      const handler = (app as any).workspace.protocolHandler?.handlers?.get?.("aihistory-pdf-sync");
-      const params = { action: "aihistory-pdf-sync", vault: app.vault.getName(), file: "新史學/03-論正統.md", page: "19", text: "誰爲", ctx: "正而誰爲僞也" };
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
+      // Obsidian 收到 obsidian://pdf-md-diff?... 时调的就是这个处理函数
+      const handler = (app as any).workspace.protocolHandler?.handlers?.get?.("pdf-md-diff");
+      const params = { action: "pdf-md-diff", vault: app.vault.getName(), file: "新史學/03-論正統.md", page: "19", text: "誰爲", ctx: "正而誰爲僞也" };
       if (handler) handler(params);
       else await plugin.controller.openSuspectLink({ file: params.file, page: 19, text: params.text, ctx: params.ctx });
       await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -1053,14 +1042,14 @@ describe("补页码锚点", function () {
   it("无锚点笔记：预览出把握报告；确认后写入，与原锚点位置一致，正文字一个不变", async () => {
     await browser.executeObsidian(async ({ app }) => {
       const file = app.vault.getAbstractFileByPath("补锚点/无锚点.md");
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownLeaf.openFile(file as any);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.markdownLeaf.openFile(file as any);
     });
     await browser.waitUntil(async () => browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       return controller.markdownView?.file?.path === "补锚点/无锚点.md" && !!controller.pdf?.ready;
     }), { timeoutMsg: "无锚点笔记没接管" });
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.openPagemarkPreview();
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.openPagemarkPreview();
     });
     await browser.waitUntil(async () => browser.executeObsidian(() => document.querySelectorAll(".aps-pagemark-table tbody tr").length > 0), { timeoutMsg: "预览表没出来" });
     const preview = await browser.executeObsidian(() => ({

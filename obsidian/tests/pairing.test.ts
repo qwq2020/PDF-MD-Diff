@@ -1,18 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { linkPointsTo, PdfMoveDetector } from "../src/core/pairing";
+import { isBookJsonPath, linkPointsTo, PdfMoveDetector, uniquePdf } from "../src/core/pairing";
 
 describe("linkPointsTo", () => {
   it("只写文件名：比文件名，.pdf 可省，大小写不论", () => {
     expect(linkPointsTo("新史學.pdf", "书/新史學.pdf")).toBe(true);
     expect(linkPointsTo("新史學", "书/新史學.pdf")).toBe(true);
     expect(linkPointsTo("新史學.PDF", "新史學.pdf")).toBe(true);
-    expect(linkPointsTo("新史學.pdf", "书/新史學.文字层.pdf")).toBe(false);
+    expect(linkPointsTo("新史學.pdf", "书/新史學-原稿.pdf")).toBe(false);
   });
 
   it("带文件夹：比路径结尾，不跨半截文件夹名", () => {
     expect(linkPointsTo("书/新史學.pdf", "库/书/新史學.pdf")).toBe(true);
     expect(linkPointsTo("书/新史學.pdf", "库/旧书/新史學.pdf")).toBe(false);
     expect(linkPointsTo("./书/新史學.pdf", "书/新史學.pdf")).toBe(true);
+  });
+});
+
+describe("uniquePdf：一份书文件夹里的两份 PDF 算不算一对", () => {
+  const pick = (names: string[]) => uniquePdf(names, (name) => name);
+  it("主用 书名.pdf 与原始底稿 书名-原稿.pdf 成对，取主用那份", () => {
+    expect(pick(["书/书名.pdf", "书/书名-原稿.pdf"])).toBe("书/书名.pdf");
+    expect(pick(["书/书名-原稿.pdf", "书/书名.pdf"])).toBe("书/书名.pdf");
+  });
+  it("不按旧后缀 .文字层 配对", () => {
+    expect(pick(["书/X.pdf", "书/X.文字层.pdf"])).toBeNull();
+  });
+  it("不相干的两份、三份都算不唯一", () => {
+    expect(pick(["书/甲.pdf", "书/乙.pdf"])).toBeNull();
+    expect(pick(["书/书名.pdf", "书/书名-原稿.pdf", "书/别的.pdf"])).toBeNull();
+    expect(pick(["书/只有一份.pdf"])).toBe("书/只有一份.pdf");
+  });
+});
+
+describe("isBookJsonPath：只认 attachments/book.json", () => {
+  it("认 attachments/book.json，别处的不认", () => {
+    expect(isBookJsonPath("书/attachments/book.json")).toBe(true);
+    expect(isBookJsonPath("书/_数据/book.json")).toBe(false);
+    expect(isBookJsonPath("attachments/book.json")).toBe(true);
+    expect(isBookJsonPath("书/book.json")).toBe(false);
+    expect(isBookJsonPath("书/attachments/别的.json")).toBe(false);
   });
 });
 

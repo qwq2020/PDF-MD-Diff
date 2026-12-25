@@ -2,21 +2,22 @@ import { MarkdownView, Plugin, TFile, type WorkspaceLeaf } from "obsidian";
 import { SyncController } from "./controller";
 import { editorExtensions, refreshLabels } from "./editor-ext";
 import { parseSuspectLink, PROTOCOL_ACTION } from "./core/link";
+import { listPathFor } from "./core/suspects";
 import { editorViewOf } from "./markdown-pane";
 import { LookPanelHost } from "./look-host";
 import { OnboardingHost } from "./onboarding-host";
-import { mergeSettings, nightActive, PdfSyncSettingTab, type PdfSyncSettings } from "./settings";
+import { mergeSettings, nightActive, PdfMdDiffSettingTab, type PdfMdDiffSettings } from "./settings";
 import { SuspectDesk } from "./suspect-desk";
 import { suspectExtensions } from "./suspect-ext";
 import { SUSPECT_VIEW, SuspectView } from "./suspect-view";
 
-export default class AIhistoryPdfSync extends Plugin {
-  declare settings: PdfSyncSettings;
+export default class PdfMdDiffPlugin extends Plugin {
+  declare settings: PdfMdDiffSettings;
   controller!: SyncController;
   onboarding!: OnboardingHost;
   look!: LookPanelHost;
   suspects!: SuspectDesk;
-  private settingTab: PdfSyncSettingTab | null = null;
+  private settingTab: PdfMdDiffSettingTab | null = null;
 
   async onload(): Promise<void> {
     this.settings = mergeSettings(await this.loadData());
@@ -34,7 +35,7 @@ export default class AIhistoryPdfSync extends Plugin {
       suspectsLeft: () => {
         const list = this.suspects?.list;
         const book = this.controller?.book;
-        if (!list || !book || (list.parent?.path ?? "/") !== (book.root || "/")) return null;
+        if (!list || !book || list.path !== listPathFor(book.root, book.pdf.basename)) return null;
         return this.suspects.items.filter((item) => item.state !== "done").length;
       },
       statusBar
@@ -50,7 +51,7 @@ export default class AIhistoryPdfSync extends Plugin {
       void this.suspects.follow();
     };
     this.controller.onPractice = (id) => this.onboarding.practiced(id);
-    this.settingTab = new PdfSyncSettingTab(this.app, this);
+    this.settingTab = new PdfMdDiffSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     // 夜间模式：跟随主题时，Obsidian 换亮暗主题会触发 css-change
     this.applyLook();

@@ -7,7 +7,7 @@
 文字据维基文库，CC BY-SA 4.0；来源与许可见同目录 README.md。
 
 产出（都进仓库）：
-- clean/新史學/   三章三个 Markdown（frontmatter 的 pdf 改指 新史學.pdf）与 _数据/book.json
+- clean/新史學/   三章三个 Markdown（frontmatter 的 pdf 改指 新史學.pdf）与 attachments/book.json
 - broken/新史學/  在 clean 上埋 5 处错，另有 埋错清单.json（埋了什么、在哪页，测试用的标准答案）
 
 测试用的 PDF 是同目录的 新史學.pdf：演示书的排印本（有文字层），与这里的 Markdown 逐页对应，
@@ -48,7 +48,7 @@ def make_clean(src: Path) -> dict[str, str]:
 
 
 def book_json(src: Path) -> dict:
-    data = json.loads((src / "_数据" / "book.json").read_text(encoding="utf-8"))
+    data = json.loads((src / "attachments" / "book.json").read_text(encoding="utf-8"))
     data.update(pdf=PDF_NAME, originalPdf=PDF_NAME)
     data.pop("indexNote", None)          # 索引笔记不随测试材料走
     return data
@@ -127,11 +127,11 @@ def make_broken(clean: dict[str, str]) -> tuple[dict[str, str], list[dict]]:
 def write_book(d: Path, files: dict[str, str], bj: dict) -> None:
     if d.exists():
         shutil.rmtree(d)
-    (d / "_数据").mkdir(parents=True)
+    (d / "attachments").mkdir(parents=True)
     for name, text in files.items():
         (d / name).write_text(text, encoding="utf-8", newline="\n")
-    (d / "_数据" / "book.json").write_text(json.dumps(bj, ensure_ascii=False, indent=2) + "\n",
-                                           encoding="utf-8", newline="\n")
+    (d / "attachments" / "book.json").write_text(json.dumps(bj, ensure_ascii=False, indent=2) + "\n",
+                                                   encoding="utf-8", newline="\n")
 
 
 def main(argv: list[str] | None = None) -> int:

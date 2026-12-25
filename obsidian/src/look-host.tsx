@@ -7,8 +7,8 @@
  */
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
-import type AIhistoryPdfSync from "./main";
-import { DEFAULT_SETTINGS, dockChoiceOf, syncModeOf, withDockChoice, type PdfSyncSettings } from "./settings";
+import type PdfMdDiffPlugin from "./main";
+import { DEFAULT_SETTINGS, dockChoiceOf, syncModeOf, withDockChoice, type PdfMdDiffSettings } from "./settings";
 import { LookPanel, type LookValues } from "./ui";
 
 /** 面板管的那几项设置（撤回、恢复默认都只动这些） */
@@ -27,15 +27,15 @@ const LOOK_KEYS = [
   "outlinePages",
   "outlineShowLevel",
   "outlineShowPage"
-] as const satisfies ReadonlyArray<keyof PdfSyncSettings>;
+] as const satisfies ReadonlyArray<keyof PdfMdDiffSettings>;
 
-type LookSnapshot = Pick<PdfSyncSettings, (typeof LOOK_KEYS)[number]>;
+type LookSnapshot = Pick<PdfMdDiffSettings, (typeof LOOK_KEYS)[number]>;
 
 /** 面板缺省停在窗口右上，离边这么远 */
 const DEFAULT_INSET = 24;
 const PANEL_WIDTH = 360;
 
-export function lookValuesOf(settings: PdfSyncSettings): LookValues {
+export function lookValuesOf(settings: PdfMdDiffSettings): LookValues {
   return {
     pdfSide: settings.pdfSide,
     dock: dockChoiceOf(settings.toolbar),
@@ -54,7 +54,7 @@ export function lookValuesOf(settings: PdfSyncSettings): LookValues {
   };
 }
 
-function snapshotOf(settings: PdfSyncSettings): LookSnapshot {
+function snapshotOf(settings: PdfMdDiffSettings): LookSnapshot {
   const copy = {} as Record<string, unknown>;
   for (const key of LOOK_KEYS) copy[key] = structuredClone(settings[key]);
   return copy as LookSnapshot;
@@ -70,13 +70,13 @@ export class LookPanelHost {
   private mount: HTMLElement | null = null;
   private snapshot: LookSnapshot | null = null;
 
-  constructor(private readonly plugin: AIhistoryPdfSync) {}
+  constructor(private readonly plugin: PdfMdDiffPlugin) {}
 
   get isOpen(): boolean {
     return !!this.root;
   }
 
-  private get settings(): PdfSyncSettings {
+  private get settings(): PdfMdDiffSettings {
     return this.plugin.settings;
   }
 

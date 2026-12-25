@@ -4,17 +4,14 @@ import { BOOK, FILE, openBookFile, SCREENSHOTS, settle, windowSize } from "./hel
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-// skill 0.1.5 起带序号；旧书不带序号的见末尾「旧书」一节
-const LIST = `${BOOK}/98-${BOOK}.疑字清单.md`;
-const NOTES = `${BOOK}/99-${BOOK}.AI校注.md`;
-const OLD_LIST = `${BOOK}/${BOOK}.疑字清单.md`;
-const OLD_NOTES = `${BOOK}/${BOOK}.AI校注.md`;
+const LIST = `${BOOK}/读书笔记/${BOOK}_疑字清单.md`;
+const NOTES = `${BOOK}/读书笔记/${BOOK}_AI校注.md`;
 const CHAPTER = FILE("03-論正統");
 
-/** 一条清单条目（照 book2md1012 的写法）；字是样例书里的真字，「VL」读法是编的 */
+/** 一条清单条目（照 pdf-book2md 的写法）；字是样例书里的真字，「VL」读法是编的 */
 function item(id: string, page: number, text: string, ctx: string, shown: string, other: string): string {
   const enc = encodeURIComponent;
-  const href = `obsidian://aihistory-pdf-sync?file=${enc(CHAPTER)}&page=${page}&text=${enc(text)}&ctx=${enc(ctx)}`;
+  const href = `obsidian://pdf-md-diff?file=${enc(CHAPTER)}&page=${page}&text=${enc(text)}&ctx=${enc(ctx)}`;
   return `- [ ] \`${id}\` [PDF 第 ${page} 页](${href}) · 字 · ${shown} ／ VL 作【${other}】（测试用）`;
 }
 
@@ -56,9 +53,11 @@ describe("判字", function () {
   before(async function () {
     await windowSize(1600, 1000);
     await browser.executeObsidian(async ({ app }, path, text) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.onboarded = true;
       await plugin.saveSettings();
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      if (!app.vault.getAbstractFileByPath(folder)) await app.vault.createFolder(folder);
       await app.vault.create(path, text);
     }, LIST, LIST_TEXT);
     await openBookFile(CHAPTER);
@@ -66,10 +65,10 @@ describe("判字", function () {
 
   it("面板：列出清单，换条时正文选中现字、PDF 翻到该页；按数字键定字，改正文、勾清单、记校注，跳到下一条", async () => {
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).commands.executeCommandById("aihistory-pdf-sync:open-suspects");
+      await (app as any).commands.executeCommandById("pdf-md-diff:open-suspects");
     });
     await browser.waitUntil(async () => browser.executeObsidian(() => document.querySelector(".aps-suspect-card .aps-suspect-meta")?.textContent?.includes("C901") ?? false), { timeoutMsg: "面板没显示第一条" });
-    await browser.waitUntil(async () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView?.editor.getSelection() === "闢"), { timeoutMsg: "正文没选中「闢」" });
+    await browser.waitUntil(async () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView?.editor.getSelection() === "闢"), { timeoutMsg: "正文没选中「闢」" });
     const shown = await browser.executeObsidian(() => ({
       count: document.querySelector(".aps-suspects-count")?.textContent ?? "",
       readings: [...document.querySelectorAll(".aps-suspect-card .aps-suspect-glyph")].map((node) => node.textContent),
@@ -87,25 +86,24 @@ describe("判字", function () {
       document.querySelector(".aps-suspects")!.dispatchEvent(new KeyboardEvent("keydown", { key: "2", bubbles: true }));
     });
     await browser.waitUntil(async () => line(await read(LIST), "C901").includes("判定作【辟】"), { timeoutMsg: "清单没记上判定" });
-    const after = await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.editor.getValue() as string);
+    const after = await browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.editor.getValue() as string);
     expect(after).toContain("則辭而辟之，固非");
     expect(after).not.toContain("則辭而闢之");
     expect(line(await read(LIST), "C901").startsWith("- [x]")).toBe(true);
     const notes = await read(NOTES);
     expect(notes).toContain("## 用户判定的疑字");
     expect(notes).toContain("| C901 | PDF 第 18 页（03-論正統.md） | 闢 | 辟 | 人工看图 |");
-    // 新建的校注：书名不带清单的 98- 序号，也不另造「98-书名.AI校注.md」
+    // 新建的校注：与清单同在 读书笔记/ 下，叫 <书名>_AI校注.md
     expect(notes).toContain(`about: ${BOOK}
 `);
     expect(notes).toContain(`# ${BOOK} · AI 校注`);
-    expect(await read(`${BOOK}/98-${BOOK}.AI校注.md`)).toBeNull();
     await browser.waitUntil(async () => browser.executeObsidian(() => document.querySelector(".aps-suspect-card .aps-suspect-meta")?.textContent?.includes("C902") ?? false), { timeoutMsg: "没跳到下一条" });
     expect(await browser.executeObsidian(() => document.querySelector(".aps-suspects-count")?.textContent)).toBe("已判 1 / 共 4");
   });
 
   it("正文标记：没判的字有波浪线；悬停卡片里点「存疑」记进清单", async () => {
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(19);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(19);
     });
     await settle(600);
     const marks = await browser.executeObsidian(() => [...document.querySelectorAll(".cm-content .aps-suspect")].map((node) => [(node as HTMLElement).dataset.apsSuspect, node.textContent]));
@@ -149,7 +147,7 @@ describe("判字", function () {
 
   it("工具条上「判字 N」：显示没判的条数，点了打开判字面板", async () => {
     const info = await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       app.workspace.detachLeavesOfType("aps-suspects");
       await new Promise((resolve) => setTimeout(resolve, 300));
       const left = plugin.suspects.items.filter((item: any) => item.state !== "done").length;
@@ -185,7 +183,7 @@ describe("判字", function () {
   });
 
   it("悬停卡片里自填：填的就是现字时正文不动，清单勾上，校注记「维持原字」", async () => {
-    const editorText = () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.editor.getValue() as string);
+    const editorText = () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.editor.getValue() as string);
     const before = await editorText();
     await $('.cm-content .aps-suspect[data-aps-suspect="C903"]').moveTo();
     await $(".aps-suspect-tip").waitForDisplayed({ timeoutMsg: "悬停卡片没出来" });
@@ -210,9 +208,9 @@ describe("判字", function () {
     await browser.executeObsidian(() => {
       [...document.querySelectorAll<HTMLButtonElement>(".aps-suspects-row")].find((row) => row.textContent?.includes("C904"))!.click();
     });
-    await browser.waitUntil(async () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView?.editor.getSelection() === "萬章"), { timeoutMsg: "正文没选中脚注里的「萬章」" });
+    await browser.waitUntil(async () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView?.editor.getSelection() === "萬章"), { timeoutMsg: "正文没选中脚注里的「萬章」" });
     const around = await browser.executeObsidian(({ app }) => {
-      const editor = (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.editor;
+      const editor = (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.editor;
       const from = editor.posToOffset(editor.getCursor("from"));
       return (editor.getValue() as string).slice(from - 3, from + 3);
     });
@@ -220,23 +218,23 @@ describe("判字", function () {
   });
 
   it("重判：已改的字按现在的字定位，校注只留最后一行；面板里按 U 撤回，正文、清单、校注都回到没判", async () => {
-    const editorText = () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownView.editor.getValue() as string);
+    const editorText = () => browser.executeObsidian(({ app }) => (app as any).plugins.plugins["pdf-md-diff"].controller.markdownView.editor.getValue() as string);
     const rows = async () => ((await read(NOTES)) ?? "").split("\n").filter((row) => row.startsWith("| C901 |"));
     // 第一条已判作「辟」：改判删去，再改判回「闢」
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].suspects.decide("C901", "");
+      await (app as any).plugins.plugins["pdf-md-diff"].suspects.decide("C901", "");
     });
     expect(await editorText()).toContain("則辭而之，固非");
     expect(await rows()).toEqual(["| C901 | PDF 第 18 页（03-論正統.md） | 闢 | （删） | 人工看图 |"]);
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].suspects.decide("C901", "闢");
+      await (app as any).plugins.plugins["pdf-md-diff"].suspects.decide("C901", "闢");
     });
     expect(await editorText()).toContain("則辭而闢之，固非");
     expect(await rows()).toEqual(["| C901 | PDF 第 18 页（03-論正統.md） | 闢 | （维持原字） | 人工看图 |"]);
 
     // 改判作「辟」，再在面板里撤回
     await browser.executeObsidian(async ({ app }) => {
-      const desk = (app as any).plugins.plugins["aihistory-pdf-sync"].suspects;
+      const desk = (app as any).plugins.plugins["pdf-md-diff"].suspects;
       await desk.decide("C901", "辟");
       desk.showInPanel("C901");
     });
@@ -256,25 +254,5 @@ describe("判字", function () {
     expect(await rows()).toEqual([]);
     // 别的条目的行还在，这一节不删
     expect(await read(NOTES)).toContain("| C903 |");
-  });
-});
-
-describe("判字：旧书不带序号", function () {
-  it("清单、校注是旧名时照旧找到、沿用，不另建带序号的校注", async () => {
-    const found = await browser.executeObsidian(async ({ app }, list, notes, oldList, oldNotes) => {
-      await app.vault.rename(app.vault.getAbstractFileByPath(list)!, oldList);
-      await app.vault.rename(app.vault.getAbstractFileByPath(notes)!, oldNotes);
-      const desk = (app as any).plugins.plugins["aihistory-pdf-sync"].suspects;
-      desk.list = null;
-      await desk.follow();
-      return desk.list?.path ?? null;
-    }, LIST, NOTES, OLD_LIST, OLD_NOTES);
-    expect(found).toBe(OLD_LIST);
-    await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].suspects.decide("C902", "埒");
-    });
-    expect(line(await read(OLD_LIST), "C902")).toContain("判定作【埒】");
-    expect(await read(OLD_NOTES)).toContain("| C902 | PDF 第 19 页（03-論正統.md） | 埒 | （维持原字） | 人工看图 |");
-    expect(await read(NOTES)).toBeNull();
   });
 });

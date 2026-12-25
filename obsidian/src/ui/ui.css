@@ -427,6 +427,37 @@
 .aps-ol-empty {
   padding: 8px;
 }
+.aps-ol-file {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px 2px 18px;
+  color: var(--aps-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.aps-ol-file::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--aps-text-muted);
+  opacity: 0.6;
+}
+.aps-ol-filetag {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--aps-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
 .aps-ol-item,
 .aps-col-item {
   display: flex;

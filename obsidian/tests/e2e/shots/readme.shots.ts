@@ -9,7 +9,7 @@ import { openBookFile, points, setMode, settle, windowSize } from "../helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const PLUGIN = "aihistory-pdf-sync";
+const PLUGIN = "pdf-md-diff";
 const BOOK = path.basename(process.env.APS_DEMO_BOOK ?? "新史學");
 const FILE = (name: string) => `${BOOK}/${name}.md`;
 const OUT = path.resolve(process.env.APS_SHOTS ?? ".scratch/shots/obsidian");
@@ -31,14 +31,14 @@ async function clickText(text: string, scope = ".aps-onboarding"): Promise<void>
 
 async function jump(page: number): Promise<void> {
   await browser.executeObsidian(async ({ app }, p) => {
-    await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.jumpToPage(p);
+    await (app as any).plugins.plugins["pdf-md-diff"].controller.jumpToPage(p);
   }, page);
   await settle(800);
 }
 
 async function scrollMarkdown(ratio: number): Promise<void> {
   await browser.executeObsidian(({ app }, r) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     const scroller: HTMLElement = controller.scroller;
     scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
     scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) * r;
@@ -86,7 +86,7 @@ describe("README 截图（演示书《新史學》）", function () {
     await jump(12);
     const phrase = "欲創新史學，不可不先明史學之界說";
     const ok = await browser.executeObsidian(async ({ app }, text) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       const editor = controller.markdownView.editor;
       const from = editor.getValue().indexOf(text);
       editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + text.length));
@@ -121,7 +121,7 @@ describe("README 截图（演示书《新史學》）", function () {
     });
     await shot("06-工具条悬浮");
     await browser.executeObsidian(async ({ app }) => {
-      const plugin = (app as any).plugins.plugins["aihistory-pdf-sync"];
+      const plugin = (app as any).plugins.plugins["pdf-md-diff"];
       plugin.settings.toolbar = { mode: "docked", dock: "markdown", x: 120, y: 120, collapsed: false };
       await plugin.saveSettings();
       plugin.settingsChanged();
@@ -131,8 +131,8 @@ describe("README 截图（演示书《新史學》）", function () {
 
   it("12 疑字清单链接跳到原页", async () => {
     await browser.executeObsidian(async ({ app }, file) => {
-      const handler = (app as any).workspace.protocolHandler?.handlers?.get?.("aihistory-pdf-sync");
-      handler({ action: "aihistory-pdf-sync", file, page: "7", text: "已", ctx: "四姓之家譜而已。其言似稍過" });
+      const handler = (app as any).workspace.protocolHandler?.handlers?.get?.("pdf-md-diff");
+      handler({ action: "pdf-md-diff", file, page: "7", text: "已", ctx: "四姓之家譜而已。其言似稍過" });
     }, FILE("01-中國之舊史"));
     await browser.waitUntil(async () => browser.executeObsidian(() => document.querySelectorAll('.page[data-page-number="7"] .aps-hl').length > 0), { timeout: 8000, timeoutMsg: "第 7 页没有高亮" });
     await shot("12-疑字链接");
@@ -141,14 +141,14 @@ describe("README 截图（演示书《新史學》）", function () {
   it("07 补锚点预览", async () => {
     await browser.executeObsidian(async ({ app }) => {
       const file = app.vault.getAbstractFileByPath("补锚点/無錨點筆記.md");
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownLeaf.openFile(file as any);
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.markdownLeaf.openFile(file as any);
     });
     await browser.waitUntil(async () => browser.executeObsidian(({ app }) => {
-      const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+      const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
       return controller.markdownView?.file?.path === "补锚点/無錨點筆記.md" && !!controller.pdf?.ready;
     }), { timeout: 30_000, timeoutMsg: "无锚点笔记没接管" });
     await browser.executeObsidian(async ({ app }) => {
-      await (app as any).plugins.plugins["aihistory-pdf-sync"].controller.openPagemarkPreview();
+      await (app as any).plugins.plugins["pdf-md-diff"].controller.openPagemarkPreview();
     });
     await browser.waitUntil(async () => browser.executeObsidian(() => document.querySelectorAll(".aps-pagemark-table tbody tr").length > 0), { timeout: 30_000, timeoutMsg: "预览表没出来" });
     const rows = await browser.executeObsidian(() => [...document.querySelectorAll(".aps-pagemark-table tbody tr")].map((row) => row.textContent));

@@ -1,9 +1,9 @@
 {
-  "id": "aihistory-pdf-sync",
-  "name": "PDF Sync Markdown",
-  "version": "0.1.8",
+  "id": "pdf-md-diff",
+  "name": "PDF-MD Diff",
+  "version": "1.0.0",
   "minAppVersion": "1.13.7",
-  "description": "Keep a page-anchored Markdown transcription in sync with its source PDF: the PDF follows your reading, highlights the selected text, and lets you correct page by page.",
-  "author": "SheChuOvO",
+  "description": "逐行对比 PDF 与由其转换得到的 markdown 文件，可作为检查 PDF 转 markdown 后的质量检查器，也可作为一个书籍文献阅读器。",
+  "author": "SN",
   "isDesktopOnly": true
 }

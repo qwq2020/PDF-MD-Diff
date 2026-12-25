@@ -7,8 +7,8 @@
  */
 import { Notice, TFile, TFolder } from "obsidian";
 import { useEffect, useState, type ReactElement } from "react";
-import type AIhistoryPdfSync from "./main";
-import { DATA_DIR, linkpathOf } from "./pairing";
+import type PdfMdDiffPlugin from "./main";
+import { isBookJsonPath, linkpathOf } from "./pairing";
 import { mountDialog } from "./react-mount";
 import { applySyncMode, dockChoiceOf, syncModeOf, withDockChoice, type PracticeId } from "./settings";
 import { Coachmark, Onboarding, type CoachStep, type OnboardingBook, type OnboardingValues } from "./ui";
@@ -30,7 +30,7 @@ export class OnboardingHost {
   private practiceWaiting: { id: PracticeId; rerender: (completed: boolean) => void } | null = null;
   private showing = false;
 
-  constructor(private readonly plugin: AIhistoryPdfSync) {}
+  constructor(private readonly plugin: PdfMdDiffPlugin) {}
 
   private get app() {
     return this.plugin.app;
@@ -52,7 +52,7 @@ export class OnboardingHost {
   }
 
   private vaultHasPairedNotes(): boolean {
-    if (this.app.vault.getFiles().some((file) => file.path.endsWith(`${DATA_DIR}/book.json`))) return true;
+    if (this.app.vault.getFiles().some((file) => isBookJsonPath(file.path))) return true;
     return this.app.vault.getMarkdownFiles().some((file) => !!linkpathOf(this.app.metadataCache.getFileCache(file)?.frontmatter?.pdf));
   }
 
@@ -136,11 +136,11 @@ export class OnboardingHost {
     close();
   }
 
-  /** 库里的书：有 _数据/book.json 的书文件夹，加上 frontmatter 写了 pdf 的笔记所在的文件夹 */
+  /** 库里的书：有 attachments/book.json 的书文件夹，加上 frontmatter 写了 pdf 的笔记所在的文件夹 */
   private async listBooks(): Promise<OnboardingBook[]> {
     const folders = new Map<string, string | null>();
     for (const file of this.app.vault.getFiles()) {
-      if (!file.path.endsWith(`${DATA_DIR}/book.json`)) continue;
+      if (!isBookJsonPath(file.path)) continue;
       const root = file.parent?.parent;
       if (!root) continue;
       let title: string | null = null;

@@ -16,7 +16,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `clean/新史學/` | 三章三个 Markdown（物理页锚点 + 印刷页锚点，物理页 = 印刷页 + 4）、`_数据/book.json` |
+| `clean/新史學/` | 三章三个 Markdown（物理页锚点 + 印刷页锚点，物理页 = 印刷页 + 4）、`attachments/book.json` |
 | `broken/新史學/` | 在 clean 上埋 5 处错；`埋错清单.json` 记埋了什么、在哪页，是测试的标准答案 |
 | `新史學.pdf` | 演示书排印本，测试共用的 PDF |
 | `make_fixtures.py` | 由演示书造 clean、broken 两份 |

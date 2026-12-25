@@ -30,15 +30,17 @@ export const EMPTY_BOOK_STATE: OutlineBookState = { depth: 0, manual: {} };
 const SEP = "\u001f";
 
 /**
- * 标题的稳定编号：文件路径 + 各级上级标题文字 + 自己；同一上级下重名的加序号。
+ * 标题的稳定编号：文件 + 各级上级标题文字 + 自己；同一上级下重名的加序号。
  * 改正文字、在别处增删标题都不变，所以记住的展开状态不会错位。
+ * 整本书目录的标题带 `file`：每个文件的顶层标题以文件路径起头，跨文件同名标题（如各章的「注释」）不会撞车。
  */
-export function headingIds(list: Heading[], tree: Outline, scope: string): string[] {
+export function headingIds(list: Array<Heading & { file?: string }>, tree: Outline, scope: string): string[] {
   const ids: string[] = [];
   const seen = new Map<string, number>();
   list.forEach((heading, index) => {
     const parent = tree.parents[index];
-    const base = `${parent >= 0 ? ids[parent] : scope}${SEP}${heading.text}`;
+    const root = heading.file ?? scope;
+    const base = `${parent >= 0 ? ids[parent] : root}${SEP}${heading.text}`;
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     ids.push(count > 1 ? `${base}${SEP}${count}` : base);

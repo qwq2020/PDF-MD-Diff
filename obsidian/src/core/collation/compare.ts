@@ -23,7 +23,7 @@ export interface SelectionContext {
  */
 export function stripEditorialNoise(s: string): string {
   return s
-    .replace(/<!--[\s\S]*?-->/g, '') // aihistory：锚点注释
+    .replace(/<!--[\s\S]*?-->/g, '') // PDF-MD Diff：锚点注释
     .replace(/[［[【]\s*校(?:按|注|勘|改)[：:][^\n］\]】]*[］\]】]/g, '')
     .replace(/\[\^[^\]]+\]/g, '')
     .replace(/\[p\.[^\]\n/]*\/[ \t]*pdf\.[^\]\n]*\]/gi, '')
@@ -82,7 +82,7 @@ export interface SegmentSlice {
   endOffset: number
 }
 
-// aihistory：开头加了 HTML 注释（锚点）
+// PDF-MD Diff：开头加了 HTML 注释（锚点）
 const NOISE_SPAN_RE =
   /<!--[\s\S]*?-->|[［[【]\s*校(?:按|注|勘|改)[：:][^\n］\]】]*[］\]】]|\[\^[^\]]+\]|\[p\.[^\]\n/]*\/[ \t]*pdf\.[^\]\n]*\]|\[(?:pdf|p)\.?[ \t]*\d+[^\]\n]*\]|[［[][ \t]*\d{1,3}(?:[ \t]*[-,，][ \t]*\d{1,3})*[ \t]*[］\]][ \t]*\d*/gi
 
@@ -493,7 +493,7 @@ export function matchSegmentSlices(
   return slices.length > 0 ? { slices, score: match.score } : null
 }
 
-// aihistory：导出并多返回相似度 similarity；精确命中（短页）的相似度记 1
+// PDF-MD Diff：导出并多返回相似度 similarity；精确命中（短页）的相似度记 1
 export function findPageStartNormIndex(
   norm: string,
   pNorm: string,

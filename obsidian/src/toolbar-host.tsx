@@ -16,7 +16,7 @@ export interface ToolbarHostOptions {
   leafFor(dock: DockTarget): WorkspaceLeaf | null;
   reducedMotion(): boolean;
   jump(page: number): void;
-  jumpToHeading(offset: number): void;
+  jumpToHeading(index: number): void;
   step(delta: number): void;
   setMode(mode: SyncMode): void;
   setAutoOpen(value: boolean): void;
@@ -58,7 +58,7 @@ export class ToolbarHost {
   constructor(private readonly options: ToolbarHostOptions) {
     this.actions = {
       jump: (page) => options.jump(page),
-      jumpToHeading: (offset) => options.jumpToHeading(offset),
+      jumpToHeading: (index) => options.jumpToHeading(index),
       step: (delta) => options.step(delta),
       setMode: (mode) => options.setMode(mode),
       setAutoOpen: (value) => options.setAutoOpen(value),

@@ -4,9 +4,9 @@ import { buildRevisionRequest } from "../src/core/revision";
 
 describe("obsidian:// suspect links", () => {
   it("parses an encoded URI", () => {
-    const uri = "obsidian://aihistory-pdf-sync?vault=%E5%BA%93&file=%E4%B9%A6%2F01-%E6%AD%A3%E6%96%87.md&page=4&text=%E9%BB%94&ctx=%E6%96%B0%E9%BB%94%E9%A6%96";
+    const uri = "obsidian://pdf-md-diff?vault=%E5%BA%93&file=%E4%B9%A6%2F01-%E6%AD%A3%E6%96%87.md&page=4&text=%E9%BB%94&ctx=%E6%96%B0%E9%BB%94%E9%A6%96";
     const params = uriParams(uri);
-    expect(params.action).toBe("aihistory-pdf-sync");
+    expect(params.action).toBe("pdf-md-diff");
     expect(parseSuspectLink(params)).toEqual({ file: "书/01-正文.md", page: 4, text: "黔", ctx: "新黔首" });
   });
 
@@ -42,7 +42,7 @@ describe("revision request", () => {
       segment: `<!--pdf-page.4--><!--p.113-->${"甲".repeat(40)}${"乙".repeat(40)}`,
       selection: "乙乙"
     });
-    expect(text).toContain("请用 book2md1012 按原页修订：PDF 第 4 页（印刷页 p.113）");
+    expect(text).toContain("请用 pdf-book2md 按原页修订：PDF 第 4 页（印刷页 p.113）");
     expect(text).toContain(`本页开头：${"甲".repeat(30)}`);
     expect(text).toContain(`本页结尾：${"乙".repeat(30)}`);
     expect(text).toContain("选中的文字：乙乙");

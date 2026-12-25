@@ -5,7 +5,7 @@ import { FILE, SCREENSHOTS, settle, windowSize } from "./helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const PLUGIN = "aihistory-pdf-sync";
+const PLUGIN = "pdf-md-diff";
 
 async function dialogOpen(): Promise<boolean> {
   return browser.executeObsidian(() => !!document.querySelector(".aps-onboarding"));
@@ -131,7 +131,7 @@ describe("首次引导", function () {
         popout: root.ownerDocument !== document
       };
     });
-    expect(page.title).toContain("PDF Sync Markdown");
+    expect(page.title).toContain("PDF-MD Diff");
     expect(page.look).toBe("外观与布局…");
     expect(page.preview).toBe(false);
     expect(page.practice).toBe(2);

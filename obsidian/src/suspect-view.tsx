@@ -47,7 +47,7 @@ export class SuspectView extends ItemView {
     const desk = this.desk;
     this.root?.render(
       <SuspectPanel
-        title={desk.list ? desk.list.basename.replace(/\.疑字清单$/, " · 疑字清单") : null}
+        title={desk.list ? desk.list.basename.replace(/_疑字清单$/, " · 疑字清单") : null}
         cards={desk.cards()}
         focusKey={desk.focusKey}
         focusSerial={desk.focusSerial}

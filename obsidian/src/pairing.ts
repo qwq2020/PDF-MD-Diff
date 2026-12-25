@@ -1,18 +1,19 @@
 /**
  * 配对：一本书 = 一个 PDF + 多个 Markdown。
  *
- * 找 PDF 依次看：frontmatter `pdf` → 本文件夹或上一级的 `_数据/book.json` → 本文件夹或上一级里唯一的 PDF
- * （`X.pdf` 与 `X.文字层.pdf` 成对时算一份，取文字层副本）→ 同名 PDF。
+ * 找 PDF 依次看：frontmatter `pdf` → 本文件夹或上一级的 `attachments/book.json`
+ * → 本文件夹或上一级里唯一的 PDF（`X.pdf` 与 `X-原稿.pdf` 成对时取 `X.pdf`）→ 同名 PDF。
  * 书的成员：book.json 列了文件就照它，否则是书文件夹里配到同一个 PDF 的全部 Markdown（无锚点的目录、索引也算）。
  * frontmatter 或 book.json 写了 PDF、库里却没有（多半在 Obsidian 外改了名、挪了地方）：记成 broken，交给界面提示用户重新配对。
  */
 import { TFile, TFolder, type App } from "obsidian";
 import { buildBookIndex, indexEntry, type BookIndex } from "./core/book-index";
 
-import { BOOK_JSON, DATA_DIR, linkPointsTo, TEXT_LAYER_SUFFIX, uniquePdf as uniqueByPath, type BookJson, type PairSource } from "./core/pairing";
+import { BOOK_JSON, linkPointsTo, uniquePdf as uniqueByPath, type BookJson, type PairSource } from "./core/pairing";
 import { linkpathOf } from "./core/frontmatter";
 
-export { BOOK_JSON, DATA_DIR, TEXT_LAYER_SUFFIX, linkpathOf, type BookJson, type PairSource };
+export { ATTACHMENTS_DIR, BOOK_JSON, isBookJsonPath, ORIGINAL_SUFFIX, type BookJson, type PairSource } from "./core/pairing";
+export { linkpathOf };
 
 export interface Pairing {
   pdf: TFile;
@@ -68,7 +69,7 @@ export function findNote(app: App, path: string): TFile | null {
   return vault.getMarkdownFiles().find((file) => file.path.endsWith(tail)) ?? null;
 }
 
-/** 一组 PDF 里挑「唯一」的那份：只有一份就是它；原件与文字层副本成对时取副本 */
+/** 一组 PDF 里挑「唯一」的那份：只有一份就是它；主用与 `-原稿` 成对时取主用 */
 export function uniquePdf(pdfs: TFile[]): TFile | null {
   return uniqueByPath(pdfs, (pdf) => pdf.path);
 }
@@ -88,7 +89,11 @@ export class Pairer {
   }
 
   async readBookJson(root: string): Promise<BookJson | null> {
-    const file = this.app.vault.getAbstractFileByPath(joinPath(root, BOOK_JSON));
+    return this.readBookJsonAt(joinPath(root, BOOK_JSON));
+  }
+
+  private async readBookJsonAt(path: string): Promise<BookJson | null> {
+    const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return null;
     const cached = this.bookJsonCache.get(file.path);
     if (cached && cached.mtime === file.stat.mtime) return cached.data;
@@ -145,7 +150,7 @@ export class Pairer {
       if (pdf) return { pairing: { pdf, source: "folder", root }, broken };
     }
     const sameName = this.app.vault.getFiles().find((candidate) => candidate.extension.toLowerCase() === "pdf"
-      && (candidate.basename === file.basename || candidate.basename === `${file.basename}${TEXT_LAYER_SUFFIX}`));
+      && candidate.basename === file.basename);
     if (sameName) return { pairing: { pdf: sameName, source: "same-name", root: folders[0] }, broken };
     return { pairing: null, broken };
   }
@@ -164,7 +169,7 @@ export class Pairer {
     return folders[0];
   }
 
-  /** 书文件夹下（不进 `_数据`，只看本级）的 Markdown */
+  /** 书文件夹下（只看本级）的 Markdown */
   private markdownIn(root: string): TFile[] {
     const folder = root ? this.app.vault.getAbstractFileByPath(root) : this.app.vault.getRoot();
     if (!(folder instanceof TFolder)) return [];
@@ -179,7 +184,7 @@ export class Pairer {
     let members: TFile[] = [];
     if (json?.files?.length) {
       order = json.files
-        .map((entry) => (typeof entry === "string" ? entry : entry.path ?? entry.file ?? ""))
+        .map((entry) => (typeof entry === "string" ? entry : entry.path ?? ""))
         .filter(Boolean)
         .map((relative) => joinPath(pairing.root, relative));
       if (json.indexNote) order.push(joinPath(pairing.root, json.indexNote));
@@ -198,7 +203,7 @@ export class Pairer {
     const texts = new Map<string, string>();
     for (const member of members) texts.set(member.path, await this.app.vault.cachedRead(member));
     const offset = typeof json?.printedPageOffset === "number" ? json.printedPageOffset : null;
-    const entries = members.map((member) => indexEntry(member.path, texts.get(member.path) ?? "", offset));
+    const entries = members.map((member) => indexEntry(member.path, texts.get(member.path) ?? ""));
     return { pdf: pairing.pdf, root: pairing.root, members, index: buildBookIndex(pairing.pdf.path, pairing.root, entries, order, offset), texts, broken };
   }
 

@@ -1,4 +1,4 @@
-# PDF Sync Markdown（Obsidian 插件，id `aihistory-pdf-sync`）
+# PDF-MD Diff（Obsidian 插件，id `pdf-md-diff`）
 
 左边用 Obsidian 内置 PDF 阅读器看原件，右边用原生编辑器看 Markdown：读到哪页 PDF 跟到哪页，选字逐字高亮，按页校改。
 只靠正文里的物理页锚点 `<!--pdf-page.N-->`（后跟印刷页 `<!--p.M-->`）和 frontmatter `pdf: "[[原件.pdf]]"` 工作，不用旁挂 JSON。

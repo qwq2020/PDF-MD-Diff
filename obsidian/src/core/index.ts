@@ -71,7 +71,7 @@ export {
   type Placement
 } from "./pagemarks";
 export { buildRevisionRequest, type RevisionRequest } from "./revision";
-export { cmGeometry, markdownPointAt, parsedDoc, parsedText, scrollMarkdownTo, setLegacyOffset, scrollOffsetToBaseline, type CmDoc, type EditorView as CmEditorView, type MarkdownGeometry, type MarkdownPoint, type Parsed } from "./cm-sync";
+export { cmGeometry, markdownPointAt, parsedDoc, parsedText, scrollMarkdownTo, scrollOffsetToBaseline, type CmDoc, type EditorView as CmEditorView, type MarkdownGeometry, type MarkdownPoint, type Parsed } from "./cm-sync";
 export {
   alignSegment,
   fallbackPoints,
@@ -87,7 +87,7 @@ export { LineMap, type TextLayerProblem } from "./line-map";
 export { markdownTargetForPdf, pdfTargetForMarkdown, type MarkdownHeight, type PdfHeight } from "./line-sync";
 export { groupTextLines, type GroupedLines, type TextItemLike, type ViewportLike } from "./pdf-lines";
 export { frontmatterPdf, linkpathOf, pdfLinkValue, setFrontmatterPdf } from "./frontmatter";
-export { BOOK_JSON, DATA_DIR, TEXT_LAYER_SUFFIX, uniquePdf, type BookJson, type BookJsonFile, type PairSource } from "./pairing";
+export { ATTACHMENTS_DIR, BOOK_JSON, isBookJsonPath, ORIGINAL_SUFFIX, uniquePdf, type BookJson, type BookJsonFile, type PairSource } from "./pairing";
 export {
   PdfHighlighter,
   locateInSegment,

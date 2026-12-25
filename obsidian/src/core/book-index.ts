@@ -22,9 +22,8 @@ export interface BookIndex {
   printedPageOffset: number | null;
 }
 
-/** legacyOffset：book.json 的 printedPageOffset，旧格式（只有印刷页锚点）的文件据此换算物理页 */
-export function indexEntry(path: string, text: string, legacyOffset: number | null = null): BookFileEntry {
-  const pages = bodyAnchors(parseAnchors(text, legacyOffset)).map((anchor) => anchor.page);
+export function indexEntry(path: string, text: string): BookFileEntry {
+  const pages = bodyAnchors(parseAnchors(text)).map((anchor) => anchor.page);
   return {
     path,
     pages,

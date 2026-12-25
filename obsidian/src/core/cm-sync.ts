@@ -1,7 +1,7 @@
 /**
  * 正文一侧的跟随（CodeMirror 6）：量基准线落在哪页、哪个字；偏移 ↔「阅读高度」；把某页某处滚到基准线。
  * 入参是 CodeMirror 6 的 EditorView（这里只按用到的几样写成结构类型，core 不依赖 CodeMirror 包）；插件的 markdown-pane.ts 调用它。
- * 旧格式文件（只有印刷页锚点 <!--p.M-->）按 setLegacyOffset 给的 printedPageOffset 换算物理页；缺页停在前一页段末尾。
+ * 缺页停在前一页段末尾。
  */
 import { footnoteRanges, pageAtOffset, pageSegments, parseAnchors, segmentForPageOrGap, type Anchor, type PageSegment } from "./anchors";
 import { baselineY, clamp01, fractionWithin, heightInBlock, type PagePoint } from "./sync-math";
@@ -65,16 +65,6 @@ export interface MarkdownGeometry {
 
 let parsedByDoc = new WeakMap<CmDoc, Parsed>();
 const parsedByString = new Map<string, Parsed>();
-/** 当前这本书的 printedPageOffset：旧格式文件（只有印刷页锚点）据此换算物理页 */
-let legacyOffset: number | null = null;
-
-/** 换书时设；书没有 printedPageOffset 给 null。变了就清缓存 */
-export function setLegacyOffset(offset: number | null): void {
-  if (offset === legacyOffset) return;
-  legacyOffset = offset;
-  parsedByDoc = new WeakMap();
-  parsedByString.clear();
-}
 
 function lineStartsOf(text: string): number[] {
   const out = [0];
@@ -83,7 +73,7 @@ function lineStartsOf(text: string): number[] {
 }
 
 function parse(text: string): Parsed {
-  const anchors = parseAnchors(text, legacyOffset);
+  const anchors = parseAnchors(text);
   return { text, anchors, segments: pageSegments(text, anchors), lineStarts: lineStartsOf(text), notes: footnoteRanges(text) };
 }
 

@@ -1,11 +1,11 @@
 /**
  * 疑字清单的链接：
- *   obsidian://aihistory-pdf-sync?vault=<库名>&file=<库内相对路径>&page=<N>&text=<现字>&ctx=<前后各约 6 字>
+ *   obsidian://pdf-md-diff?vault=<库名>&file=<库内相对路径>&page=<N>&text=<现字>&ctx=<前后各约 6 字>
  * Obsidian 收到后把参数（已解码）交给插件；这里解析参数，并在该页锚点段里找到 text（用 ctx 消歧）。
  */
 import { matchSegmentSlices } from "./collation/compare";
 
-export const PROTOCOL_ACTION = "aihistory-pdf-sync";
+export const PROTOCOL_ACTION = "pdf-md-diff";
 
 export interface SuspectLink {
   file: string;

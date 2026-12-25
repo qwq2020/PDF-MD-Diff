@@ -151,17 +151,10 @@ describe("约定第 2 版的几条", () => {
   });
 });
 
-describe("旧格式与脚注跨页", () => {
-  it("只有印刷页锚点的旧文件：按 printedPageOffset 换算物理页（物理页 = 印刷页 + 偏移）", () => {
+describe("脚注跨页", () => {
+  it("只有印刷页锚点、没有物理页锚点的文件不再换算", () => {
     const text = "<!--p.107-->\n\n# 题\n\n正文<!--p.108-->接着\n\n[^1]: <!--p.107--> 注";
     expect(parseAnchors(text)).toEqual([]);
-    const anchors = parseAnchors(text, -106);
-    expect(anchors.map((a) => [a.page, a.printed, a.footnote, a.legacy])).toEqual([[1, "107", false, true], [2, "108", false, true], [1, "107", true, true]]);
-    expect(pageAtOffset(text, text.indexOf("接着"), anchors)?.page).toBe(2);
-  });
-
-  it("有物理页锚点时不用旧格式换算", () => {
-    expect(parseAnchors("<!--pdf-page.3--><!--p.5-->甲", 100).map((a) => a.page)).toEqual([3]);
   });
 
   it("脚注跨页：注文中间的锚点之后算下一页", () => {

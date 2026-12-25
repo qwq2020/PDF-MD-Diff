@@ -12,13 +12,12 @@ import {
   parsedDoc,
   parsedText,
   scrollMarkdownTo as cmScrollTo,
-  setLegacyOffset,
   type MarkdownGeometry,
   type MarkdownPoint,
   type Parsed
 } from "./core/cm-sync";
 
-export { parsedDoc, parsedText, setLegacyOffset, type MarkdownGeometry, type MarkdownPoint };
+export { parsedDoc, parsedText, type MarkdownGeometry, type MarkdownPoint };
 
 export const SECTION_ATTR = "apsLineStart";
 

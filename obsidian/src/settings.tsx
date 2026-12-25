@@ -4,7 +4,7 @@
  * 普通开关、选择项用 Obsidian 的声明式设置接口（设置搜索能搜到）；顶部与「上手」两块用 React 自绘嵌入。
  */
 import { App, PluginSettingTab, type SettingDefinitionItem } from "obsidian";
-import type AIhistoryPdfSync from "./main";
+import type PdfMdDiffPlugin from "./main";
 import { mountReact } from "./react-mount";
 import type { OutlineBookState, OutlinePages } from "./core/outline-view";
 import { GettingStarted, SettingsHeader, type DockChoice, type OutlineStyle, type SyncMode } from "./ui";
@@ -36,7 +36,7 @@ export function nightActive(mode: NightMode, darkTheme: boolean): boolean {
   return mode === "on" || (mode === "auto" && darkTheme);
 }
 
-export interface PdfSyncSettings {
+export interface PdfMdDiffSettings {
   /** 基准线在视口距顶的比例（设置页按 20–50% 调） */
   baseline: number;
   /** 程序滚动后对侧静默的毫秒数 */
@@ -91,7 +91,7 @@ export interface PdfSyncSettings {
   textLayerNoticed: string[];
 }
 
-export const DEFAULT_SETTINGS: PdfSyncSettings = {
+export const DEFAULT_SETTINGS: PdfMdDiffSettings = {
   baseline: 0.35,
   quietMs: 200,
   bidirectional: true,
@@ -124,8 +124,8 @@ export const DEFAULT_SETTINGS: PdfSyncSettings = {
   textLayerNoticed: []
 };
 
-export function mergeSettings(raw: unknown): PdfSyncSettings {
-  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<PdfSyncSettings> & { shadeCurrentPage?: boolean };
+export function mergeSettings(raw: unknown): PdfMdDiffSettings {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<PdfMdDiffSettings> & { shadeCurrentPage?: boolean };
   // 0.1.1 以前是开关 shadeCurrentPage：关着的换成「不标示」，开着的用新默认
   const { shadeCurrentPage, ...rest } = data;
   const shadeStyle: ShadeStyle = rest.shadeStyle ?? (shadeCurrentPage === false ? "off" : DEFAULT_SETTINGS.shadeStyle);
@@ -149,13 +149,13 @@ export function withDockChoice(state: ToolbarState, choice: DockChoice): Toolbar
   return choice === "floating" ? { ...state, mode: "floating" } : { ...state, mode: "docked", dock: choice };
 }
 
-export function syncModeOf(settings: PdfSyncSettings): SyncMode {
+export function syncModeOf(settings: PdfMdDiffSettings): SyncMode {
   if (settings.paused) return "paused";
   return settings.bidirectional ? "both" : "one";
 }
 
 /** 用户明确选了联动方式：不再是「关 PDF 自动转的暂停」 */
-export function applySyncMode(settings: PdfSyncSettings, mode: SyncMode): void {
+export function applySyncMode(settings: PdfMdDiffSettings, mode: SyncMode): void {
   settings.paused = mode === "paused";
   settings.pausedByClose = false;
   if (mode !== "paused") settings.bidirectional = mode === "both";
@@ -189,19 +189,19 @@ type ControlKey =
   | "outlineShowPage"
   | "outlinePinButton";
 
-export class PdfSyncSettingTab extends PluginSettingTab {
+export class PdfMdDiffSettingTab extends PluginSettingTab {
   private rerenderHeader: (() => void) | null = null;
   private rerenderPractice: (() => void) | null = null;
   private message: string | undefined;
 
-  constructor(app: App, private readonly plugin: AIhistoryPdfSync) {
+  constructor(app: App, private readonly plugin: PdfMdDiffPlugin) {
     super(app, plugin);
   }
 
   getSettingDefinitions(): SettingDefinitionItem<ControlKey>[] {
     return [
       {
-        name: "PDF Sync Markdown",
+        name: "PDF-MD Diff",
         searchable: false,
         render: (setting) => {
           setting.settingEl.empty();
@@ -210,7 +210,7 @@ export class PdfSyncSettingTab extends PluginSettingTab {
           const handle = mountReact(mount);
           this.rerenderHeader = () => handle.render(
             <SettingsHeader
-              title="PDF Sync Markdown"
+              title="PDF-MD Diff"
               message={this.message}
               onLook={() => this.plugin.look.open()}
               onReopen={() => {

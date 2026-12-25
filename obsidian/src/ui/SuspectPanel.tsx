@@ -168,7 +168,7 @@ export function SuspectPanel(props: SuspectPanelProps): ReactElement {
     return (
       <div className="aps-suspects aps-suspects-empty">
         <p>当前这本书没有疑字清单。</p>
-        <p className="aps-muted">打开一本配了 PDF、带「书名.疑字清单.md」的书，这里会列出待判的疑字。</p>
+        <p className="aps-muted">打开一本配了 PDF、带「读书笔记/书名_疑字清单.md」的书，这里会列出待判的疑字。</p>
       </div>
     );
   }

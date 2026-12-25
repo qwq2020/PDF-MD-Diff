@@ -1,9 +1,10 @@
 /**
  * 判字：读疑字清单、在正文里找到每一条、用户判定后改写正文、清单与校注。不碰 Obsidian，纯文本进、纯文本出。
  *
- * 清单条目（book2md1012 生成；约定里只有链接一项，其余按现行写法尽量读，读不出就只剩「现字」与自填）：
- *   - [ ] `C00012` [PDF 第 5 页](obsidian://aihistory-pdf-sync?…) · 字 · 前文【现字】后文 ／ VL 作【读法】（说明）
- *     ![[书/_数据/疑字图/C00012.png]]
+ * 清单条目（pdf-book2md 生成；约定里只有链接一项，其余按现行写法尽量读，读不出就只剩「现字」与自填）：
+ *   - [ ] `C00012` [PDF 第 5 页](obsidian://pdf-md-diff?…) · 字 · 前文【现字】后文 ／ VL 作【读法】（说明）
+ *     ![[书/读书笔记/疑字图/C00012.png]]
+ * 清单、校注放在书文件夹的「读书笔记」子目录里：<书名>_疑字清单.md、<书名>_AI校注.md。
  * 判定后：勾上，行尾补「 · 判定作【X】（日期）」；存疑不勾，行尾补「 · 存疑（日期）」。
  */
 import { footnotesForPage, segmentForPage, type Anchor, type PageSegment } from "./anchors";
@@ -44,7 +45,7 @@ export interface SuspectItem {
 }
 
 const ITEM_RE = /^\s*- \[([ xX])\] (.*)$/;
-const LINK_RE = /\]\((obsidian:\/\/aihistory-pdf-sync\?[^)\s]+)\)/;
+const LINK_RE = /\]\((obsidian:\/\/pdf-md-diff\?[^)\s]+)\)/;
 const IMAGE_RE = /!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/;
 const DECIDED_RE = / · 判定作【(.*?)】（[^）]*）/;
 const DOUBT_RE = / · 存疑（[^）]*）/;
@@ -322,31 +323,26 @@ export function removeNotes(notesText: string, id: string | null): string {
   return notesText.endsWith("\n") && !kept.endsWith("\n") ? `${kept}\n` : kept;
 }
 
-// 疑字清单、校注排在书文件夹最后：98-<书名>.疑字清单.md、99-<书名>.AI校注.md；0.1.5 之前的旧书不带序号（见 anchors.md 第四节）
-export const LIST_SUFFIX = ".疑字清单.md";
-export const NOTES_SUFFIX = ".AI校注.md";
-const LIST_PREFIX = "98-";
-const NOTES_PREFIX = "99-";
+// 疑字清单、校注与疑字图放在书文件夹的「读书笔记」子目录（见 anchors.md 第四节）：
+// 读书笔记/<书名>_疑字清单.md、读书笔记/<书名>_AI校注.md、读书笔记/疑字图/C00012.png
+export const SIDECAR_DIR = "读书笔记";
+export const LIST_SUFFIX = "_疑字清单.md";
+export const NOTES_SUFFIX = "_AI校注.md";
 
-/** 同一文件夹里认后缀找已有的那份：带序号的优先，再按文件名；没有返回 null */
-export function pickSidecar(names: string[], kind: "list" | "notes"): string | null {
-  const [prefix, suffix] = kind === "list" ? [LIST_PREFIX, LIST_SUFFIX] : [NOTES_PREFIX, NOTES_SUFFIX];
-  const rank = (name: string) => (name.startsWith(prefix) ? 0 : 1);
-  const found = names.filter((name) => name.endsWith(suffix)).sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
-  return found[0] ?? null;
+/** 这本书的疑字清单在库里的约定位置：<书文件夹>/读书笔记/<书名>_疑字清单.md */
+export function listPathFor(root: string, bookName: string): string {
+  return `${root ? `${root}/` : ""}${SIDECAR_DIR}/${bookName}${LIST_SUFFIX}`;
 }
 
-/** 「98-X.疑字清单.md」「X.疑字清单.md」→「X」 */
+/** 「读书笔记/某书_疑字清单.md」→「某书」 */
 export function bookNameOf(listName: string): string {
   const name = listName.slice(listName.lastIndexOf("/") + 1);
-  return name.replace(/\.疑字清单\.md$/, "").replace(/^98-/, "");
+  if (name.endsWith(LIST_SUFFIX)) return name.slice(0, -LIST_SUFFIX.length);
+  return name.replace(/\.md$/i, "");
 }
 
-/**
- * 由清单找校注：同一书文件夹里已有的 *.AI校注.md 就沿用（旧书不带序号，不另开一份）；都没有才是「99-<书名>.AI校注.md」。
- * siblings 是这个文件夹里的文件名（由宿主列出）。
- */
-export function notesPathFor(listPath: string, siblings: string[]): string {
+/** 由清单找校注：同一目录（读书笔记/）里同书名的 <书名>_AI校注.md */
+export function notesPathFor(listPath: string): string {
   const dir = listPath.slice(0, listPath.lastIndexOf("/") + 1);
-  return dir + (pickSidecar(siblings, "notes") ?? `${NOTES_PREFIX}${bookNameOf(listPath)}${NOTES_SUFFIX}`);
+  return `${dir}${bookNameOf(listPath)}${NOTES_SUFFIX}`;
 }

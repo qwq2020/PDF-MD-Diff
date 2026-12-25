@@ -1,8 +1,8 @@
 {
-  "name": "aihistory-pdf-sync",
-  "version": "0.1.8",
+  "name": "pdf-md-diff",
+  "version": "1.0.0",
   "private": true,
-  "description": "PDF Sync Markdown: page-anchored Markdown and PDF side by side",
+  "description": "逐行对比 PDF 与由其转换得到的 markdown 文件，可作为检查 PDF 转 markdown 后的质量检查器，也可作为一个书籍文献阅读器。",
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",

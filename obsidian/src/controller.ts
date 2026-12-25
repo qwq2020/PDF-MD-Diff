@@ -17,7 +17,7 @@ import { setCurrentPage } from "./editor-ext";
 import { PdfHighlighter, locateInSegment, selectionContext } from "./highlight";
 import { locateSuspect, type SuspectLink } from "./core/link";
 import { locateLink } from "./core/suspects";
-import { editorViewOf, markdownGeometry, markdownPointAt, modeOf, parsedOf, parsedText, scrollMarkdownTo, scrollerOf, setLegacyOffset } from "./markdown-pane";
+import { editorViewOf, markdownGeometry, markdownPointAt, modeOf, parsedOf, parsedText, scrollMarkdownTo, scrollerOf } from "./markdown-pane";
 import { PdfSuggestModal } from "./modals";
 import { openBindDialog, openPagemarkDialog } from "./react-mount";
 import { applyPagemarks, planPagemarks } from "./core/pagemarks";
@@ -25,17 +25,17 @@ import { findNote, Pairer, type Book, type BrokenLink } from "./pairing";
 import { PdfMoveDetector } from "./core/pairing";
 import { delay, leafPdfFile, PdfPane } from "./pdf-view";
 import { buildRevisionRequest } from "./core/revision";
-import { applySyncMode, syncModeOf, type PdfSyncSettings, type PracticeId, type ToolbarState } from "./settings";
+import { applySyncMode, syncModeOf, type PdfMdDiffSettings, type PracticeId, type ToolbarState } from "./settings";
 import { LeaderTracker, QuietWindow, type PagePoint, type Side } from "./core/sync-math";
 import { ToolbarHost } from "./toolbar-host";
 import type { OutlineStatus, SyncMode, ToolbarStatus } from "./ui";
-import { headingIndexBefore, headings, type Heading } from "./core/headings";
-import { EMPTY_BOOK_STATE, headingPages, type HeadingPage } from "./core/outline-view";
+import { combineBookOutline, headingInBook, outlineFileContent, type BookOutline, type OutlineFileContent } from "./core/book-outline";
+import { EMPTY_BOOK_STATE } from "./core/outline-view";
 import { scrollOffsetToBaseline } from "./core/cm-sync";
 
 export interface ControllerHost {
   app: App;
-  settings: PdfSyncSettings;
+  settings: PdfMdDiffSettings;
   saveSettings(): Promise<void>;
   /** 打开本插件的设置页 */
   openSettings(): void;
@@ -47,6 +47,11 @@ export interface ControllerHost {
 }
 
 type Disposer = () => void;
+
+/** 库内路径的文件名部分（带 .md） */
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
 
 export class SyncController {
   readonly pairer: Pairer;
@@ -62,10 +67,14 @@ export class SyncController {
   onPractice: ((id: PracticeId) => void) | null = null;
   currentPage = 1;
   private currentPrinted: string | null = null;
-  /** 阅读线处的标题在 headingCache.list 里的序号，-1 = 还没到第一个标题 */
+  /** 阅读线处的标题在整本书目录 headings 里的序号，-1 = 还没到第一个标题（或当前文件不在书里） */
   private currentHeading = -1;
-  /** 本文件的标题表；pages（各标题所在页）到要显示时才算 */
-  private headingCache: { text: string; list: Heading[]; pages: HeadingPage[] | null } | null = null;
+  /** 整本书目录的按文件缓存：文件文本没变就不重算标题与页码；当前文件用编辑器/阅读视图里的实时文本 */
+  private outlineCache: {
+    key: string;
+    files: Map<string, { text: string; content: OutlineFileContent }>;
+    built: { contents: OutlineFileContent[]; result: BookOutline } | null;
+  } | null = null;
   readonly toolbar: ToolbarHost;
   private markdownDisposers: Disposer[] = [];
   /** 本次会话里提示过的配对问题，同一件事只提示一次 */
@@ -116,7 +125,7 @@ export class SyncController {
       leafFor: (dock) => (dock === "pdf" ? this.pdf?.leaf ?? null : this.markdownLeaf),
       reducedMotion: () => host.settings.reducedMotion,
       jump: (page) => void this.jumpToPage(page),
-      jumpToHeading: (offset) => void this.jumpToHeading(offset),
+      jumpToHeading: (index) => void this.jumpToHeading(index),
       step: (delta) => void this.step(delta),
       zoom: (delta) => this.zoom(delta),
       setMode: (mode) => this.setMode(mode),
@@ -178,7 +187,7 @@ export class SyncController {
     return this.host.app;
   }
 
-  get settings(): PdfSyncSettings {
+  get settings(): PdfMdDiffSettings {
     return this.host.settings;
   }
 
@@ -219,7 +228,6 @@ export class SyncController {
   private async attachMarkdown(leaf: WorkspaceLeaf, book: Book): Promise<void> {
     const sameLeaf = leaf === this.markdownLeaf;
     this.book = book;
-    setLegacyOffset(book.index.printedPageOffset);
     this.markdownLeaf = leaf;
     this.setAsideLeaf = null;
     // 同一个标签换过视图（中间打开过 PDF 等别的类型）也要重挂：旧视图上的监听收不到滚动了
@@ -384,6 +392,8 @@ export class SyncController {
     this.setShade(null);
     this.markdownLeaf = null;
     this.book = null;
+    this.outlineCache = null;
+    this.currentHeading = -1;
     this.toolbar.hide();
     this.host.statusBar.hide();
   }
@@ -508,10 +518,7 @@ export class SyncController {
     if (file.path === this.book.pdf.path && file.path === this.pdf?.file?.path) this.lines.clear();
     if (file.path === this.book.pdf.path || this.book.members.some((member) => member.path === file.path) || file.path.endsWith("book.json")) {
       const book = await this.pairer.book(this.markdownView.file);
-      if (book) {
-        this.book = book;
-        setLegacyOffset(book.index.printedPageOffset);
-      }
+      if (book) this.book = book;
       this.refreshStatus();
     }
   }
@@ -686,7 +693,7 @@ export class SyncController {
       return;
     }
     const why = problem === "none" ? "没有文字层" : "的文字层与正文对不上（可能是乱码）";
-    new Notice(`「${name}」${why}，只能按页跟随。用 book2md1012 做一份文字层副本后，就能逐行对齐。`, 12000);
+    new Notice(`「${name}」${why}，只能按页跟随。用 pdf-book2md 做一份文字层副本后，就能逐行对齐。`, 12000);
   }
 
   /** 正文基准线处的页 → 当前页、底色、状态 */
@@ -704,11 +711,49 @@ export class SyncController {
     this.refreshStatus();
   }
 
-  /** offset 所在的标题（之前最近的一个）在本文件标题表里的序号；顺手刷新标题表 */
+  /** 整本书目录里的文件顺序：00-可跳转目录（索引笔记）排最前，其余按 book.json / 文件名排好的顺序 */
+  private outlinePaths(book: Book): string[] {
+    const paths = book.index.files.map((file) => file.path);
+    const index = paths.findIndex((path) => baseName(path).startsWith("00-"));
+    if (index > 0) paths.unshift(...paths.splice(index, 1));
+    return paths;
+  }
+
+  /** 整本书目录：按文件缓存标题与页码，当前文件用编辑器/阅读视图里的实时文本 */
+  private bookOutline(): BookOutline | null {
+    const book = this.book;
+    if (!book) return null;
+    const paths = this.outlinePaths(book);
+    const key = [book.pdf.path, String(book.index.printedPageOffset ?? ""), ...paths].join("\u001f");
+    if (!this.outlineCache || this.outlineCache.key !== key) this.outlineCache = { key, files: new Map(), built: null };
+    const cache = this.outlineCache;
+    const view = this.markdownView;
+    const currentPath = view?.file?.path ?? null;
+    const liveText = view && currentPath ? (modeOf(view) === "preview" ? view.data : view.editor.getValue()) : null;
+    const index = book.index;
+    const printed = (page: number, fromAnchor: string | null) => printedLabel(index, page, fromAnchor);
+    const contents = paths.map((path) => {
+      const text = path === currentPath && liveText !== null ? liveText : book.texts.get(path) ?? "";
+      const hit = cache.files.get(path);
+      if (hit && hit.text === text) return hit.content;
+      const content = outlineFileContent({ path, name: baseName(path), text }, printed);
+      cache.files.set(path, { text, content });
+      return content;
+    });
+    if (cache.built && cache.built.contents.length === contents.length && cache.built.contents.every((content, at) => content === contents[at])) {
+      return cache.built.result;
+    }
+    const result = combineBookOutline(contents);
+    cache.built = { contents, result };
+    return result;
+  }
+
+  /** offset 所在的标题（之前最近的一个）在整本书目录里的序号；顺手刷新当前文件的标题表 */
   private headingAt(view: MarkdownView, offset: number): number {
-    const text = modeOf(view) === "preview" ? view.data : view.editor.getValue();
-    if (this.headingCache?.text !== text) this.headingCache = { text, list: headings(text), pages: null };
-    return headingIndexBefore(this.headingCache.list, offset);
+    const path = view.file?.path;
+    const outline = this.bookOutline();
+    if (!path || !outline) return -1;
+    return headingInBook(outline, path, offset);
   }
 
   private setShade(page: number | null): void {
@@ -729,7 +774,7 @@ export class SyncController {
     return this.ensurePdf();
   }
 
-  async jumpToPage(page: number, fraction = 0, atBaseline = fraction !== 0): Promise<void> {
+  async jumpToPage(page: number, fraction = 0, atBaseline = fraction !== 0, stayInFile = false): Promise<void> {
     const book = this.book;
     if (!book) return;
     const pane = await this.followingPdf();
@@ -742,7 +787,7 @@ export class SyncController {
     this.quiet.pdf.hold(this.settings.quietMs * 2);
     this.quiet.markdown.hold(this.settings.quietMs * 2);
     pane?.scrollTo(point, pdfRatio);
-    const entry = fileForPage(book.index, target, this.markdownView?.file?.path ?? null);
+    const entry = stayInFile ? null : fileForPage(book.index, target, this.markdownView?.file?.path ?? null);
     const leaf = this.markdownLeaf;
     if (entry && leaf && this.markdownView?.file?.path !== entry.path) {
       const file = this.app.vault.getAbstractFileByPath(entry.path);
@@ -783,19 +828,42 @@ export class SyncController {
   }
 
   /**
-   * 工具条标题菜单里点了某个标题：把它放到两边的阅读线上（PDF 按标题所在页、页内比例跟过去）。
-   * 放在阅读线而不贴顶，是因为工具条上的当前标题按阅读线算，贴顶时短小节会马上显示成下一节。
+   * 工具条目录里点了第 index 条标题：它在别的文件就先打开那个文件，再把它放到两边的阅读线上
+   * （PDF 按标题所在页、页内比例跟过去）。放在阅读线而不贴顶，是因为工具条上的当前标题按阅读线算，
+   * 贴顶时短小节会马上显示成下一节。没有标题的文件（fileOnly 文件节点）只滚到文件开头。
    */
-  async jumpToHeading(offset: number): Promise<void> {
-    const view = this.markdownView;
-    if (!view || !this.book) return;
-    const parsed = parsedText(modeOf(view) === "preview" ? view.data : view.editor.getValue());
+  async jumpToHeading(index: number): Promise<void> {
+    const book = this.book;
+    const outline = this.bookOutline();
+    const target = outline?.headings[index];
+    const leaf = this.markdownLeaf;
+    if (!book || !outline || !target || !leaf) return;
+    if (this.markdownView?.file?.path !== target.file) {
+      const file = this.app.vault.getAbstractFileByPath(target.file);
+      if (!(file instanceof TFile)) return;
+      this.quiet.markdown.hold(this.settings.quietMs * 2);
+      await leaf.openFile(file, { active: false });
+      await delay(60);
+    }
+    const current = this.markdownView;
+    if (!current) return;
+    const targetFile = current.file?.path ?? "";
+    if (target.fileOnly) {
+      const cm = modeOf(current) !== "preview" ? editorViewOf(current) : null;
+      if (cm) scrollOffsetToBaseline(cm, 0, this.ratioFor("markdown"));
+      else scrollerOf(current)?.scrollTo({ top: 0 });
+      this.currentHeading = headingInBook(outline, targetFile, 0);
+      this.refreshStatus();
+      return;
+    }
+    const parsed = parsedText(modeOf(current) === "preview" ? current.data : current.editor.getValue());
+    const offset = Math.min(target.offset, parsed.text.length);
     const at = pageAtOffset(parsed.text, offset, parsed.anchors, parsed.segments);
     if (!at) return;
     const fraction = at.to > at.from ? Math.min(1, Math.max(0, (offset - at.from) / (at.to - at.from))) : 0;
     // 标题跳转由正文领跑：标题放在阅读线上，PDF 按逐行对齐跟过来（文字层读到后再对时也按正文对，不把正文拽走）
     this.leader.input("markdown");
-    await this.jumpToPage(at.page, fraction, true);
+    await this.jumpToPage(at.page, fraction, true, true);
     // 编辑视图按页内比例只是估计（行高不均），再按偏移精确对一次，然后让 PDF 跟正文对齐
     const latest = this.markdownView;
     const cm = latest && modeOf(latest) !== "preview" ? editorViewOf(latest) : null;
@@ -806,7 +874,7 @@ export class SyncController {
       if (cm) scrollOffsetToBaseline(cm, offset, ratio);
       this.syncFromMarkdown(true);
     });
-    if (latest) this.currentHeading = this.headingAt(latest, offset);
+    this.currentHeading = headingInBook(outline, latest?.file?.path ?? target.file, offset);
     this.refreshStatus();
   }
 
@@ -847,18 +915,15 @@ export class SyncController {
     this.host.statusBar.setText(`PDF ${page}/${status.pageCount || "?"}${printed ? ` · p.${printed}` : ""}${this.paused ? " ⏸" : ""}`);
   }
 
-  /** 工具条标题菜单要的东西：本文件标题、各自所在页、当前位置、显示偏好、这本书的展开记忆 */
+  /** 工具条标题菜单要的东西：整本书的标题、各自所在页、当前位置、显示偏好、这本书的展开记忆 */
   private outlineStatus(): OutlineStatus {
     const book = this.book;
-    const cache = this.headingCache;
-    if (cache && !cache.pages) {
-      const index = book?.index ?? null;
-      cache.pages = headingPages(cache.list, parsedText(cache.text).segments, (page, fromAnchor) => printedLabel(index, page, fromAnchor));
-    }
+    const outline = this.bookOutline();
     const settings = this.settings;
     return {
-      headings: cache?.list ?? [],
-      pages: cache?.pages ?? [],
+      headings: outline?.headings ?? [],
+      tree: outline?.tree ?? { parents: [], children: [], roots: [] },
+      pages: outline?.pages ?? [],
       file: this.markdownView?.file?.path ?? "",
       current: this.currentHeading,
       zh: getLanguage().toLowerCase().startsWith("zh"),

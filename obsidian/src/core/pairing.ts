@@ -1,17 +1,22 @@
 /**
- * 配对用到的纯数据：book.json 的形状、文字层副本的命名、在一组 PDF 里挑唯一的那份。
+ * 配对用到的纯数据：book.json 的形状、原稿 PDF 的命名、在一组 PDF 里挑唯一的那份。
  * 插件的 pairing.ts（连着 Obsidian 的 TFile）用这里。
  */
-export const DATA_DIR = "_数据";
-export const BOOK_JSON = `${DATA_DIR}/book.json`;
-export const TEXT_LAYER_SUFFIX = ".文字层";
+export const ATTACHMENTS_DIR = "attachments";
+export const BOOK_JSON = `${ATTACHMENTS_DIR}/book.json`;
+/** 原始扫描件/底稿另存为 `<书名>-原稿.pdf`，与主用 `<书名>.pdf` 成对 */
+export const ORIGINAL_SUFFIX = "-原稿";
+
+/** 是不是书文件夹里的 attachments/book.json */
+export function isBookJsonPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/");
+  return normalized === BOOK_JSON || normalized.endsWith(`/${BOOK_JSON}`);
+}
 
 export type PairSource = "frontmatter" | "book.json" | "folder" | "same-name";
 
 export interface BookJsonFile {
   path?: string;
-  /** 第 1 版的写法 */
-  file?: string;
   pdfPages?: [number, number];
   printedPages?: string;
 }
@@ -20,14 +25,13 @@ export interface BookJson {
   version?: number;
   title?: string;
   pdf?: string;
-  /** 第 2 版：有文字层副本时记原件 */
+  /** 有文字层副本时记原件 */
   originalPdf?: string;
   pageCount?: number;
-  /** 第 2 版：索引笔记（不在 files 里，但也算这本书）。注意第 1 版的 `index` 是逐字映射索引，不是笔记 */
+  /** 索引笔记（不在 files 里，但也算这本书） */
   indexNote?: string;
-  index?: string;
-  /** 第 2 版是 {path, pdfPages, printedPages}；也认纯字符串 */
-  files?: Array<string | BookJsonFile>;
+  /** 按书内顺序排列的章节文件（对象或直接写路径字符串都认） */
+  files?: Array<BookJsonFile | string>;
   printedPageOffset?: number;
 }
 
@@ -35,13 +39,18 @@ function stem(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
 }
 
-/** 一组 PDF 里挑「唯一」的那份：只有一份就是它；原件与文字层副本成对时取副本 */
+/**
+ * 一组 PDF 里挑「唯一」的那份：只有一份就是它；
+ * 主用 `X.pdf` 与原始底稿 `X-原稿.pdf` 成对时取主用 `X.pdf`。
+ */
 export function uniquePdf<T>(pdfs: T[], pathOf: (pdf: T) => string): T | null {
   if (pdfs.length === 1) return pdfs[0];
   if (pdfs.length === 2) {
     const [a, b] = pdfs;
-    if (stem(pathOf(a)) === `${stem(pathOf(b))}${TEXT_LAYER_SUFFIX}`) return a;
-    if (stem(pathOf(b)) === `${stem(pathOf(a))}${TEXT_LAYER_SUFFIX}`) return b;
+    const sa = stem(pathOf(a));
+    const sb = stem(pathOf(b));
+    if (sa === `${sb}${ORIGINAL_SUFFIX}`) return b;
+    if (sb === `${sa}${ORIGINAL_SUFFIX}`) return a;
   }
   return null;
 }

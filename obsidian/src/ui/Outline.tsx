@@ -11,11 +11,12 @@
  * 展开记忆见 core/outline-view：手动的展开、收起与「展开到第几级」每本书记一份；当前位置的上级只临时展开。
  */
 import { Popover } from "@base-ui/react/popover";
-import { hotkeysCoreFeature, syncDataLoaderFeature, type ItemInstance } from "@headless-tree/core";
+import { hotkeysCoreFeature, syncDataLoaderFeature } from "@headless-tree/core";
 import { useTree } from "@headless-tree/react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type RefObject } from "react";
 import { LocateIcon, PinIcon } from "./icons";
-import { headingPath, outline as buildOutline, type Heading, type Outline } from "../core/headings";
+import type { BookHeading } from "../core/book-outline";
+import { headingPath, type Outline } from "../core/headings";
 import { ALL_LEVELS, expandedIds, headingIds, pageLabel, searchKeep, splitMatch, withToggles, type HeadingPage, type OutlineBookState, type OutlinePages } from "../core/outline-view";
 
 export type OutlineStyle = "tree" | "columns";
@@ -28,8 +29,10 @@ export interface OutlinePrefs {
 }
 
 export interface OutlineStatus {
-  /** 当前正文文件的全部标题（按出现先后） */
-  headings: Heading[];
+  /** 整本书的标题（按文件与出现先后），带所属文件 */
+  headings: BookHeading[];
+  /** 与 headings 对应的树：每个文件内部独立成树，文件之间不互相挂载（由 controller 算好） */
+  tree: Outline;
   /** 与 headings 一一对应的所在页 */
   pages: HeadingPage[];
   /** 当前文件路径（标题编号的前缀） */
@@ -50,8 +53,8 @@ export interface OutlineStatus {
 }
 
 export interface OutlineActions {
-  /** 跳到正文里偏移 offset 处的那个标题 */
-  jumpToHeading: (offset: number) => void;
+  /** 跳到整本书目录里的第 index 条（别的文件就打开那个文件再跳） */
+  jumpToHeading: (index: number) => void;
   setOutline: (prefs: OutlinePrefs) => void;
   setOutlineBook: (state: OutlineBookState) => void;
 }
@@ -65,7 +68,7 @@ const ROOT_NODE: TreeNode = { index: -1 };
 
 /** 工具条上的一串标题；点任一级打开标题菜单，光标落在点的那一级上 */
 export function HeadingCrumbs({ outline: o, actions, container, leafOnly = false }: { outline: OutlineStatus; actions: OutlineActions; container: HTMLElement | null; leafOnly?: boolean }): ReactElement {
-  const tree = useMemo(() => buildOutline(o.headings), [o.headings]);
+  const tree = o.tree;
   const current = o.current < o.headings.length ? o.current : -1;
   const fullPath = headingPath(tree, current);
   const pathKey = fullPath.join(",");
@@ -133,7 +136,7 @@ export function HeadingCrumbs({ outline: o, actions, container, leafOnly = false
               searchRef={searchRef}
               actions={actions}
               onJump={(index) => {
-                actions.jumpToHeading(o.headings[index].offset);
+                actions.jumpToHeading(index);
                 if (!o.pinned) setOpen(false);
               }}
             />
@@ -276,16 +279,17 @@ interface ListHandle {
   focus: () => void;
 }
 
-/** 一行的级别、文字（搜索时标出匹配的字）、页码 */
-function Row({ o, index, query }: { o: OutlineStatus; index: number; query: string }): ReactElement {
+/** 一行的级别、文字（搜索时标出匹配的字）、所在文件（搜索时）、页码 */
+function Row({ o, index, query, showFile = false }: { o: OutlineStatus; index: number; query: string; showFile?: boolean }): ReactElement {
   const heading = o.headings[index];
   const page = o.pages[index];
   return (
     <>
-      {o.showLevel ? <span className="aps-ol-lv">H{heading.level}</span> : null}
+      {o.showLevel && !heading.fileOnly ? <span className="aps-ol-lv">H{heading.level}</span> : null}
       <span className="aps-ol-text" title={heading.text}>
         {splitMatch(heading.text, query).map((part, at) => (part.hit ? <mark key={at} className="aps-ol-hit">{part.text}</mark> : <Fragment key={at}>{part.text}</Fragment>))}
       </span>
+      {showFile ? <span className="aps-ol-filetag" title={heading.fileName}>{heading.fileName}</span> : null}
       {o.showPage && page && page.page > 0 ? <span className="aps-ol-pg">{pageLabel(page, o.pageMode, o.zh)}</span> : null}
     </>
   );
@@ -385,6 +389,48 @@ function TreeList({ ref, o, tree, ids, keep, query, expanded, setExpanded, targe
   const path = new Set(headingPath(tree, o.current));
   const items = instance.getItems();
   const { ref: registerTree, ...containerProps } = instance.getContainerProps("标题目录") as { ref: (element: HTMLElement | null) => void };
+  // 目录树里按文件分段：每个文件第一个看得见的标题前放一条淡色文件名（没标题的文件节点不再重复标）
+  // 搜索时不分段，只在每条命中行末尾标出所在文件名
+  const rows: ReactElement[] = [];
+  let lastFile: string | null = null;
+  for (const item of items) {
+    const index = item.getItemData().index;
+    const heading = o.headings[index];
+    if (heading && heading.file !== lastFile) {
+      lastFile = heading.file;
+      if (!keep && !heading.fileOnly && heading.fileName) {
+        rows.push(<div key={`file:${heading.file}`} className="aps-ol-file" aria-hidden="true">{heading.fileName}</div>);
+      }
+    }
+    const { onClick: _onClick, ...props } = item.getProps();
+    const folder = item.isFolder();
+    rows.push(
+      <div
+        key={item.getId()}
+        {...props}
+        className="aps-ol-item"
+        data-index={index}
+        data-file={heading?.file}
+        data-current={path.has(index) ? "" : undefined}
+        data-here={index === o.current ? "" : undefined}
+        data-focused={item.isFocused() ? "" : undefined}
+        style={{ paddingLeft: 4 + item.getItemMeta().level * 14 }}
+        onClick={(event) => {
+          item.setFocused();
+          // 点 ▸ 只展开收起；点文字才跳
+          if (folder && (event.target as HTMLElement).closest(".aps-ol-tw")) {
+            if (item.isExpanded()) item.collapse();
+            else item.expand();
+            return;
+          }
+          onJump(index);
+        }}
+      >
+        <span className="aps-ol-tw" aria-hidden="true">{folder ? (item.isExpanded() ? "▾" : "▸") : ""}</span>
+        <Row o={o} index={index} query={query} showFile={keep !== null} />
+      </div>
+    );
+  }
   return (
     <div
       {...containerProps}
@@ -401,36 +447,7 @@ function TreeList({ ref, o, tree, ids, keep, query, expanded, setExpanded, targe
       }}
     >
       {items.length ? null : <div className="aps-muted aps-ol-empty">没有匹配的标题</div>}
-      {items.map((item: ItemInstance<TreeNode>) => {
-        const index = item.getItemData().index;
-        const { onClick: _onClick, ...props } = item.getProps();
-        const folder = item.isFolder();
-        return (
-          <div
-            key={item.getId()}
-            {...props}
-            className="aps-ol-item"
-            data-index={index}
-            data-current={path.has(index) ? "" : undefined}
-            data-here={index === o.current ? "" : undefined}
-            data-focused={item.isFocused() ? "" : undefined}
-            style={{ paddingLeft: 4 + item.getItemMeta().level * 14 }}
-            onClick={(event) => {
-              item.setFocused();
-              // 点 ▸ 只展开收起；点文字才跳
-              if (folder && (event.target as HTMLElement).closest(".aps-ol-tw")) {
-                if (item.isExpanded()) item.collapse();
-                else item.expand();
-                return;
-              }
-              onJump(index);
-            }}
-          >
-            <span className="aps-ol-tw" aria-hidden="true">{folder ? (item.isExpanded() ? "▾" : "▸") : ""}</span>
-            <Row o={o} index={index} query={query} />
-          </div>
-        );
-      })}
+      {rows}
     </div>
   );
 }
@@ -514,38 +531,44 @@ function Columns({ ref, o, tree, target, locateTick, searchRef, onJump }: Column
       {columns.map((list, column) => (
         <div key={column} className="aps-col">
           <div className="aps-col-head">{o.headings[list[0]] ? `H${o.headings[list[0]].level}` : ""}</div>
-          {list.map((index) => {
+          {list.map((index, at) => {
             const isChosen = chosen[column] === index;
             const hasKids = tree.children[index].length > 0;
+            // 第一栏汇集整本书各文件的顶层标题：换文件处加一条淡色文件名
+            const heading = o.headings[index];
+            const newFile = column === 0 && heading && (at === 0 || o.headings[list[at - 1]]?.file !== heading.file);
             return (
-              <div
-                key={index}
-                className="aps-col-item"
-                role="button"
-                tabIndex={isChosen && column === cursor ? 0 : -1}
-                data-index={index}
-                data-chosen={isChosen ? "" : undefined}
-                data-current={path.has(index) ? "" : undefined}
-                data-here={index === o.current ? "" : undefined}
-                onClick={() => (hasKids ? choose(column, index) : onJump(index))}
-                onDoubleClick={() => onJump(index)}
-              >
-                <Row o={{ ...o, showLevel: false }} index={index} query="" />
-                {hasKids ? (
-                  <span
-                    className="aps-col-go"
-                    role="button"
-                    title="跳到这里"
-                    aria-label="跳到这里"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onJump(index);
-                    }}
-                  >
-                    ↵
-                  </span>
-                ) : null}
-              </div>
+              <Fragment key={index}>
+                {newFile && !heading.fileOnly ? <div className="aps-ol-file" aria-hidden="true">{heading.fileName}</div> : null}
+                <div
+                  className="aps-col-item"
+                  role="button"
+                  tabIndex={isChosen && column === cursor ? 0 : -1}
+                  data-index={index}
+                  data-file={heading?.file}
+                  data-chosen={isChosen ? "" : undefined}
+                  data-current={path.has(index) ? "" : undefined}
+                  data-here={index === o.current ? "" : undefined}
+                  onClick={() => (hasKids ? choose(column, index) : onJump(index))}
+                  onDoubleClick={() => onJump(index)}
+                >
+                  <Row o={{ ...o, showLevel: false }} index={index} query="" />
+                  {hasKids ? (
+                    <span
+                      className="aps-col-go"
+                      role="button"
+                      title="跳到这里"
+                      aria-label="跳到这里"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onJump(index);
+                      }}
+                    >
+                      ↵
+                    </span>
+                  ) : null}
+                </div>
+              </Fragment>
             );
           })}
         </div>

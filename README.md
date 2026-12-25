@@ -1,4 +1,4 @@
-# PDF Sync Markdown
+# PDF-MD Diff
 
 **对照原书 PDF 阅读、校改 Markdown 的 Obsidian 插件。**
 **An Obsidian plugin for reading and proofreading a Markdown transcription side by side with its source PDF.**
@@ -69,13 +69,13 @@ The Look and layout panel floats without blocking the workspace. PDF side, toolb
 
 ## 怎么配对 / How a note is paired with its PDF
 
-插件只认两样东西：笔记 frontmatter 里的 `pdf: "[[原件.pdf]]"`，以及正文里的页码锚点 `<!--pdf-page.N-->`（PDF 第 N 页从这里开始，后面可跟印刷页 `<!--p.M-->`）。约定全文见 [docs/anchors.md](docs/anchors.md)。
+插件只认两样东西：笔记 frontmatter 里的 `pdf: "[[原件.pdf]]"`，以及正文里的页码锚点 `<!--pdf-page.N-->`（PDF 第 N 页从这里开始，后面可跟印刷页 `<!--p.M-->`）。约定全文见 [skills/pdf-book2md/references/anchors.md](skills/pdf-book2md/references/anchors.md)。
 
-The plugin relies on two things: `pdf: "[[source.pdf]]"` in the note's frontmatter, and page anchors `<!--pdf-page.N-->` in the text (PDF page N starts here, optionally followed by a printed page `<!--p.M-->`). See [docs/anchors.md](docs/anchors.md) for the full convention.
+The plugin relies on two things: `pdf: "[[source.pdf]]"` in the note's frontmatter, and page anchors `<!--pdf-page.N-->` in the text (PDF page N starts here, optionally followed by a printed page `<!--p.M-->`). See [skills/pdf-book2md/references/anchors.md](skills/pdf-book2md/references/anchors.md) for the full convention.
 
-这样的 Markdown 可以用配套的 agent skill **book2md1012** 生成：把论文、专著、教材或现代排版古籍的 PDF 交给 AI，由两家 OCR 交叉核对，整理成逐页对得回原书的 Markdown（[1012-web/AIHIST-skills-1012](https://github.com/1012-web/AIHIST-skills-1012)）。已有的 Markdown 也能用：在工具条 ⋯ 菜单里配对 PDF，用命令补上页码锚点即可。
+这样的 Markdown 可以用同仓库配套的 agent skill **pdf-book2md** 生成：把论文、专著、教材或现代排版古籍的 PDF 交给 AI，由两家 OCR 交叉核对，整理成逐页对得回原书的 Markdown（见 [skills/pdf-book2md/SKILL.md](skills/pdf-book2md/SKILL.md)）。已有的 Markdown 也能用：在工具条 ⋯ 菜单里配对 PDF，用命令补上页码锚点即可。
 
-Such Markdown can be produced with the companion agent skill **book2md1012**, which cross-checks two OCR services and returns Markdown that maps back to the book page by page ([1012-web/AIHIST-skills-1012](https://github.com/1012-web/AIHIST-skills-1012)). Existing Markdown works too: pair a PDF from the toolbar ⋯ menu and add page anchors with the command.
+Such Markdown can be produced with the companion agent skill **pdf-book2md** in this repository, which cross-checks two OCR services and returns Markdown that maps back to the book page by page (see [skills/pdf-book2md/SKILL.md](skills/pdf-book2md/SKILL.md)). Existing Markdown works too: pair a PDF from the toolbar ⋯ menu and add page anchors with the command.
 
 ## 命令 / Commands
 
@@ -93,9 +93,9 @@ Such Markdown can be produced with the companion agent skill **book2md1012**, wh
 
 ## 安装 / Installation
 
-**社区插件市场 / Community plugins**：上架后在「设置 → 第三方插件 → 浏览」里搜索 PDF Sync Markdown。Once listed, search for PDF Sync Markdown in Settings → Community plugins → Browse.
+**社区插件市场 / Community plugins**：上架后在「设置 → 第三方插件 → 浏览」里搜索 PDF-MD Diff。Once listed, search for PDF-MD Diff in Settings → Community plugins → Browse.
 
-**手动 / Manual**：从 [Releases](https://github.com/1012-web/pdf-sync-markdown/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放进库里的 `.obsidian/plugins/aihistory-pdf-sync/`，在「设置 → 第三方插件」里启用。Download `main.js`, `manifest.json` and `styles.css` from Releases into `.obsidian/plugins/aihistory-pdf-sync/` in your vault, then enable the plugin.
+**手动 / Manual**：从 [Releases](https://github.com/qwq2020/PDF-MD-Diff/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放进库里的 `.obsidian/plugins/pdf-md-diff/`，在「设置 → 第三方插件」里启用。Download `main.js`, `manifest.json` and `styles.css` from Releases into `.obsidian/plugins/pdf-md-diff/` in your vault, then enable the plugin.
 
 第一次启用会弹四步引导，之后在设置页或「外观与布局」面板里改。The first launch shows a four-step guide; change things later in the settings tab or the Look and layout panel.
 
@@ -125,14 +125,14 @@ npm run check      # 类型检查、eslint、单测 · typecheck, lint, unit tes
 npm run test:e2e   # 在独立下载的 Obsidian 里跑端到端测试 · end-to-end tests in a separate Obsidian
 ```
 
-代码分层见 [obsidian/README.md](obsidian/README.md)，维护约定见 [AGENTS.md](AGENTS.md)，已知问题见 [docs/known-issues.md](docs/known-issues.md)（中文）。
+Skill 源码在 `skills/pdf-book2md/`，测试入口为 `skills/pdf-book2md/scripts/check_book.py`。代码分层见 [obsidian/README.md](obsidian/README.md)，维护约定见 [AGENTS.md](AGENTS.md)，已知问题见 [docs/known-issues.md](docs/known-issues.md)（中文）。
 Code layout: [obsidian/README.md](obsidian/README.md); maintenance notes: [AGENTS.md](AGENTS.md); known issues: [docs/known-issues.md](docs/known-issues.md) (in Chinese).
 
 ## 截图说明 / About the screenshots
 
-截图均为插件在 Obsidian 里的实际界面，由端到端测试在独立的测试库里拍摄。演示文字为梁启超《新史學》，据维基文库，CC BY-SA 4.0；演示书按真实流程排印成扫描件、用 book2md1012 导入。截图同按 CC BY-SA 4.0 释出。
+截图均为插件在 Obsidian 里的实际界面，由端到端测试在独立的测试库里拍摄。演示文字为梁启超《新史學》，据维基文库，CC BY-SA 4.0；演示书按真实流程排印成扫描件、用 pdf-book2md 导入。截图同按 CC BY-SA 4.0 释出。
 
-All screenshots are the plugin's real interface in Obsidian, captured by the end-to-end tests in a separate test vault. The demo text is Liang Qichao's *Xin Shixue* (新史學) from Wikisource, CC BY-SA 4.0, typeset as a scanned book and imported with book2md1012. The screenshots are released under CC BY-SA 4.0 as well.
+All screenshots are the plugin's real interface in Obsidian, captured by the end-to-end tests in a separate test vault. The demo text is Liang Qichao's *Xin Shixue* (新史學) from Wikisource, CC BY-SA 4.0, typeset as a scanned book and imported with pdf-book2md. The screenshots are released under CC BY-SA 4.0 as well.
 
 ## 致谢 / Acknowledgements
 

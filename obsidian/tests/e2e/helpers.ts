@@ -12,14 +12,14 @@ export const SCREENSHOTS = ".scratch/screenshots";
 export async function openBookFile(path: string): Promise<void> {
   await obsidianPage.openFile(path);
   await browser.waitUntil(async () => browser.executeObsidian(({ app }, wanted) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"]?.controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"]?.controller;
     return !!controller?.book && controller.markdownView?.file?.path === wanted && !!controller.pdf?.ready && controller.pdf.container.getBoundingClientRect().height > 0;
   }, path), { timeout: 30_000, timeoutMsg: `插件没接管 ${path}` });
 }
 
 export async function setMode(mode: "source" | "live" | "preview"): Promise<void> {
   await browser.executeObsidian(async ({ app }, wanted) => {
-    const leaf = (app as any).plugins.plugins["aihistory-pdf-sync"].controller.markdownLeaf;
+    const leaf = (app as any).plugins.plugins["pdf-md-diff"].controller.markdownLeaf;
     const state = leaf.getViewState();
     state.state.mode = wanted === "preview" ? "preview" : "source";
     state.state.source = wanted === "source";
@@ -40,7 +40,7 @@ export interface Points {
 
 export async function points(): Promise<Points> {
   return browser.executeObsidian(({ app }) => {
-    const controller = (app as any).plugins.plugins["aihistory-pdf-sync"].controller;
+    const controller = (app as any).plugins.plugins["pdf-md-diff"].controller;
     return { markdown: controller.markdownPoint(), pdf: controller.pdfPoint(), file: controller.markdownView?.file?.path ?? null };
   });
 }

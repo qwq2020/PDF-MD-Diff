@@ -1,5 +1,5 @@
 /**
- * 物理页锚点的解析：插件与 book2md1012 skill 之间唯一的接口（见仓库 docs/anchors.md）。
+ * 物理页锚点的解析：插件与 pdf-book2md skill 之间唯一的接口（见仓库 skills/pdf-book2md/references/anchors.md）。
  *
  *   <!--pdf-page.N-->   PDF 第 N 页（从 1 起）内容的起点，每页一个；段落跨页时插在接缝处（可在行中）
  *   <!--p.M-->          印刷页，紧跟在物理页锚点后
@@ -25,8 +25,6 @@ export interface Anchor {
   end: number;
   /** 是否在脚注定义里 */
   footnote: boolean;
-  /** 旧格式：文件里只有印刷页锚点，物理页是按 printedPageOffset 换算出来的 */
-  legacy?: boolean;
 }
 
 /** 一页正文在文件中的区间 [from, to)。`from` 是锚点起点；`lead` 表示第一个锚点之前的引子部分。 */
@@ -97,27 +95,8 @@ function inRanges(ranges: Array<[number, number]>, offset: number): boolean {
   return false;
 }
 
-/**
- * 旧格式（md1012 时期）：只有 `<!--p.M-->`、没有物理页锚点。按 book.json 的 printedPageOffset
- * 换算（物理页 = 印刷页 + 偏移）；只认阿拉伯数字的印刷页，换算出的页小于 1 的不要。
- */
-function legacyAnchors(text: string, offset: number, skip: number, notes: Array<[number, number]>): Anchor[] {
-  const out: Anchor[] = [];
-  for (const match of text.matchAll(PRINTED_ANCHOR_RE)) {
-    const from = match.index;
-    if (from < skip || !/^\d+$/.test(match[1])) continue;
-    const page = Number(match[1]) + offset;
-    if (page < 1) continue;
-    out.push({ page, printed: match[1], from, end: from + match[0].length, footnote: inRanges(notes, from), legacy: true });
-  }
-  return out;
-}
-
-/**
- * 文中全部物理页锚点，按出现顺序。frontmatter 里的不算。
- * 文件里一个物理页锚点都没有、又给了 legacyOffset（book.json 的 printedPageOffset）时，按旧格式从印刷页锚点换算。
- */
-export function parseAnchors(text: string, legacyOffset: number | null = null): Anchor[] {
+/** 文中全部物理页锚点，按出现顺序。frontmatter 里的不算。 */
+export function parseAnchors(text: string): Anchor[] {
   const skip = frontmatterLength(text);
   const notes = footnoteRanges(text);
   const out: Anchor[] = [];
@@ -142,7 +121,6 @@ export function parseAnchors(text: string, legacyOffset: number | null = null): 
     const match = new RegExp(PRINTED_ANCHOR_RE.source).exec(region);
     if (match) anchor.printed = match[1];
   }
-  if (!out.length && legacyOffset !== null) return legacyAnchors(text, legacyOffset, skip, notes);
   return out;
 }
 
