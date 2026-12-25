@@ -29,7 +29,16 @@ import pymupdf
 
 PAGE_RE = re.compile(r"<!--pdf-page\.(\d+)-->")
 PRINTED_RE = re.compile(r"<!--p\.([^>]+?)-->")
-PART_TITLE_RE = re.compile(r"^第[一二三四五六七八九十百零〇两\d]+部分")
+PART_TITLE_RE = re.compile(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*部分")
+PART_BARE_RE = re.compile(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*部分$")
+CHAPTER_TITLE_RE = re.compile(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*[章篇卷]")
+SUB_TITLE_RE = re.compile(r"^(?:第\s*[一二三四五六七八九十百千零〇两\d]+\s*[节條条]|[一二三四五六七八九十]+、|[（(][一二三四五六七八九十]+[）)]|\d+\.\d+)")
+TOC_TITLE_RE = re.compile(r"^(目录|目錄|目 录|contents)$", re.IGNORECASE)
+TOC_LINE_RE = re.compile(r"^(?P<title>.*)[.…⋯·]{2,}\s*\(?(?P<page>[0-9]{1,4}|[ivxlcdmIVXLCDM]{1,8})\)?\s*$")
+TOC_LINE_PLAIN_RE = re.compile(r"^(?P<title>.+?)\s+\((?P<page>[0-9]{1,4}|[ivxlcdmIVXLCDM]{1,8})\)\s*$")
+FRONT_TITLE_RE = re.compile(r"^(推荐序|推荐語|推荐语|致读者|致讀者|前言|序言|自序|译者序|譯者序|中译本序|中譯本序|导读|導讀|导言|導言|引言|后记|後記|跋|附录|附錄|索引|参考文献|參考文獻|致谢|致謝|序$)")
+COPYRIGHT_RE = re.compile(r"版权所有|版權所有|图书在版编目|圖書在版編目|ISBN|版权合同|出版发行|出版發行|印刷厂|印刷廠|定价|定價|CIP")
+COVER_TITLE_RE = re.compile(r"^(封面|封底|书名页|書名頁|扉页|扉頁)$")
 INVALID_FILENAME_RE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 IMAGE_MD_RE = re.compile(r'(!\[[^\]]*\]\()([^)]+)(\))')
 HTML_IMG_RE = re.compile(r'(<img\b[^>]*?\bsrc=["\'])([^"\']+)(["\'])', re.IGNORECASE)
@@ -49,6 +58,52 @@ def smart_concat(parts: list[str]) -> str:
 def clean_text(text: str) -> str:
     text = (text or "").replace("\r", "").replace("\u00a0", " ")
     return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def md_heading_text(md: str) -> str:
+    return re.sub(r"^#+\s*", "", (md or "").strip()).strip()
+
+
+def normalize_heading_text(text: str) -> str:
+    """把「第 3 章」「信息来源」合出来的标题统一成「第3章 信息来源」。"""
+    text = clean_text(text)
+    # 「第 3 章 信息来源」中间的空格统一
+    text = re.sub(r"^第\s*([一二三四五六七八九十百千零〇两\d]+)\s*([章篇卷节條条])\s*", r"第\1\2 ", text)
+    # 「第3章信息来源」补一个空格，便于阅读，也便于 00 目录显示
+    text = re.sub(
+        r"^(第\s*[一二三四五六七八九十百千零〇两\d]+\s*[章篇卷])(?=[^\s])",
+        lambda m: re.sub(r"\s+", "", m.group(1)) + " ",
+        text,
+    )
+    return clean_text(text)
+
+
+def heading_key(text: str) -> str:
+    normalized = normalize_heading_text(md_heading_text(text))
+    return re.sub(r"[^\w\u4e00-\u9fff]+", "", normalized).lower()
+
+
+def is_part_title(text: str) -> bool:
+    return bool(PART_TITLE_RE.match(md_heading_text(text)))
+
+
+def normalize_part_text(text: str) -> str:
+    text = clean_text(md_heading_text(text))
+    text = re.sub(r"^(第\s*[一二三四五六七八九十百千零〇两\d]+\s*部分)\s*", r"\1 ", text)
+    return clean_text(text)
+
+
+def is_chapter_title(text: str) -> bool:
+    return bool(CHAPTER_TITLE_RE.match(md_heading_text(text)))
+
+
+def is_front_title(text: str) -> bool:
+    return bool(FRONT_TITLE_RE.match(md_heading_text(text)))
+
+
+def is_sub_title(text: str) -> bool:
+    clean = md_heading_text(text)
+    return bool(SUB_TITLE_RE.match(clean)) and not is_part_title(clean) and not is_front_title(clean)
 
 
 def sanitize_filename(title: str) -> str:
@@ -197,6 +252,205 @@ def find_images(block: dict) -> list[str]:
     return found
 
 
+def page_text_lines(page: dict) -> list[str]:
+    """按 MinerU 原始换行拆开一页里的文字行；目录页靠这个还原条目。"""
+    lines: list[str] = []
+    for block in page.get("para_blocks", []) or []:
+        if (block.get("type") or "").lower() in ("header", "page_number", "footer"):
+            continue
+        for line in block.get("lines", []) or []:
+            for span in line.get("spans", []) or []:
+                raw = span_text(span).replace("\r", "")
+                for piece in raw.split("\n"):
+                    text = clean_text(piece)
+                    if text:
+                        lines.append(text)
+    return lines
+
+
+def page_title_texts(page: dict) -> list[str]:
+    titles: list[str] = []
+    for block in page.get("para_blocks", []) or []:
+        if (block.get("type") or "").lower() != "title":
+            continue
+        text = block_text(block)
+        if text:
+            titles.append(text)
+    return titles
+
+
+def page_has_prose(page: dict) -> bool:
+    for block in page.get("para_blocks", []) or []:
+        if (block.get("type") or "").lower() not in ("text", "list"):
+            continue
+        if len(block_text(block)) >= 120:
+            return True
+    return False
+
+
+def parse_toc_line(line: str) -> tuple[str, str] | None:
+    match = TOC_LINE_RE.match(line) or TOC_LINE_PLAIN_RE.match(line)
+    if not match:
+        return None
+    title = re.sub(r"\s+", " ", match.group("title")).strip()
+    title = title.rstrip(".…⋯· ").strip()
+    if not title:
+        return None
+    return title, match.group("page")
+
+
+def looks_like_toc_page(page: dict, lines: list[str]) -> bool:
+    if page_has_prose(page) and not any(parse_toc_line(line) for line in lines):
+        return False
+    candidates = [line for line in lines if line and not TOC_TITLE_RE.match(line)]
+    if not candidates:
+        return False
+    numbered = 0
+    entry_like = 0
+    for line in candidates:
+        if parse_toc_line(line):
+            numbered += 1
+            entry_like += 1
+        elif is_part_title(line) or is_front_title(line) or is_sub_title(line):
+            entry_like += 1
+    if numbered == 0:
+        return False
+    return entry_like / len(candidates) >= 0.5
+
+
+def detect_toc(pages: list[dict]) -> tuple[set[int], list[dict]]:
+    """识别原书目录页，按原目录页的文字结构解析出「部分 / 章」条目。
+
+    只认原目录页，不读 PDF 书签：书签可能缺失或错乱，原目录页才是书的真实结构。
+    """
+    ordered = sorted(pages, key=lambda p: p.get("page_idx", 0))
+    toc_pages: set[int] = set()
+    entries: list[dict] = []
+    pending: dict | None = None
+    started = False
+
+    def flush() -> None:
+        nonlocal pending
+        if pending and pending.get("title"):
+            entries.append(pending)
+        pending = None
+
+    def start_entry(kind: str, title: str, printed_page: str | None) -> None:
+        nonlocal pending
+        flush()
+        pending = {
+            "kind": kind,
+            "title": title,
+            "printed_page": printed_page,
+            "level": 2 if (kind == "chapter" and is_sub_title(title)) else 1,
+        }
+
+    for page in ordered:
+        phys = page.get("page_idx", 0) + 1
+        lines = page_text_lines(page)
+        has_toc_title = any(TOC_TITLE_RE.match(line) for line in lines) or any(
+            TOC_TITLE_RE.match(title) for title in page_title_texts(page)
+        )
+        if not started:
+            if not has_toc_title:
+                continue
+            started = True
+            toc_pages.add(phys)
+        else:
+            if not looks_like_toc_page(page, lines):
+                break
+            toc_pages.add(phys)
+
+        for raw in lines:
+            line = clean_text(raw)
+            if not line or TOC_TITLE_RE.match(line):
+                continue
+            parsed = parse_toc_line(line)
+            if parsed:
+                title, printed_page = parsed
+                if pending and not pending.get("printed_page") and not (
+                    is_part_title(title) or is_chapter_title(title) or is_front_title(title) or is_sub_title(title)
+                ):
+                    # 上一行是换行的标题前半段，这一行补上标题后半段
+                    title = smart_concat([pending["title"], title])
+                    kind = pending["kind"]
+                else:
+                    kind = "part" if is_part_title(title) else "chapter"
+                start_entry(kind, title, printed_page)
+                flush()
+                continue
+            if is_part_title(line):
+                start_entry("part", line, None)
+                continue
+            if is_front_title(line) or is_sub_title(line):
+                start_entry("chapter", line, None)
+                continue
+            # 没页码也不是新条目：当作上一条的换行续写
+            if pending and not pending.get("printed_page"):
+                pending["title"] = smart_concat([pending["title"], line])
+    flush()
+    return toc_pages, entries
+
+
+def detect_skipped_pages(pages: list[dict], toc_pages: set[int], title: str) -> set[int]:
+    """封面/书名页/版权页/原书目录页不进正文，记进 skippedPages。"""
+    page_by_num = {p.get("page_idx", 0) + 1: p for p in pages}
+    page_nums = sorted(page_by_num)
+    if not page_nums:
+        return set(toc_pages)
+    skipped: set[int] = set(toc_pages)
+    page_count = max(page_nums)
+
+    # 卷首：正文开始前没有长段落、没有有效目录的页（封面、书名页、扉页、版权页）
+    for phys in page_nums:
+        if phys > min(6, page_count):
+            break
+        if phys in toc_pages:
+            break
+        page = page_by_num[phys]
+        lines = page_text_lines(page)
+        titles = page_title_texts(page)
+        if any(COVER_TITLE_RE.match(t) for t in titles):
+            skipped.add(phys)
+            continue
+        if page_has_prose(page):
+            break
+        if any(COPYRIGHT_RE.search(line) for line in lines) and sum(1 for line in lines if COPYRIGHT_RE.search(line)) >= 2:
+            skipped.add(phys)
+            continue
+        # 封面、书名页通常只有书名、作者、出版社与图片，没有成段正文
+        if len("".join(lines)) < 120:
+            skipped.add(phys)
+            continue
+        break
+
+    # 书末版权页
+    for phys in page_nums[-5:]:
+        page = page_by_num[phys]
+        lines = page_text_lines(page)
+        titles = page_title_texts(page)
+        text = " ".join(lines)
+        if any(COVER_TITLE_RE.match(t) for t in titles) or titles == ["版权"] or titles == ["版權"]:
+            skipped.add(phys)
+            continue
+        if sum(1 for _ in COPYRIGHT_RE.finditer(text)) >= 2 and not page_has_prose(page):
+            skipped.add(phys)
+            continue
+        if sum(1 for _ in COPYRIGHT_RE.finditer(text)) >= 3:
+            skipped.add(phys)
+    return skipped
+
+
+def compact_ranges(numbers: set[int]) -> list[list[int]]:
+    out: list[list[int]] = []
+    for number in sorted(numbers):
+        if out and number == out[-1][1] + 1:
+            out[-1][1] = number
+        else:
+            out.append([number, number])
+    return out
+
+
 class Builder:
     def __init__(self, pages: list[dict], page_count: int, offset: int | None, verified: dict[int, str], estimated: dict[int, str]):
         self.pages = pages
@@ -330,51 +584,346 @@ class Builder:
         return items
 
 
-def split_from_outline(pdf: Path, page_count: int) -> list[dict]:
-    doc = pymupdf.open(str(pdf))
-    toc = doc.get_toc(simple=True) or []
-    doc.close()
-    entries: list[dict] = []
-    pending_start: int | None = None
-    seen_pages: set[int] = set()
-    for level, raw_title, page in toc:
-        title = re.sub(r"\s+", " ", (raw_title or "").replace("\r", " ").replace("\n", " ")).strip()
-        if not title or not isinstance(page, int) or page < 1 or page > page_count:
+def preprocess_part_items(items: list[dict]) -> list[dict]:
+    """把「第X部分」标成非标题的分组块；拆成两行的部分标题也先合起来。"""
+    out: list[dict] = []
+    skip: set[int] = set()
+    for i, raw in enumerate(items):
+        if i in skip:
             continue
-        if PART_TITLE_RE.match(title):
-            pending_start = page if pending_start is None else min(pending_start, page)
+        item = dict(raw)
+        if item["kind"] == "heading":
+            text = md_heading_text(item["md"])
+            if is_part_title(text):
+                if PART_BARE_RE.match(text):
+                    j = i + 1
+                    while j < len(items) and items[j]["kind"] == "anchor":
+                        j += 1
+                    if j < len(items) and items[j]["kind"] == "heading":
+                        nxt = md_heading_text(items[j]["md"])
+                        if not is_part_title(nxt):
+                            text = f"{text} {nxt}"
+                            skip.add(j)
+                item["kind"] = "part"
+                item["md"] = f"**{normalize_part_text(text)}**"
+                item.pop("level", None)
+        out.append(item)
+    return out
+
+
+def normalize_chapter_items(items: list[dict], canonical_title: str | None = None) -> list[dict]:
+    """章开头连续的标题块合并成一个一级标题；其余标题最多到二级，部分标题只加粗。"""
+    out = preprocess_part_items(items)
+    merged: list[dict] = []
+    idx = 0
+    while idx < len(out):
+        item = out[idx]
+        if item["kind"] == "para":
+            text = clean_text(item["md"])
+            if is_part_title(text):
+                item["kind"] = "part"
+                item["md"] = f"**{normalize_part_text(text)}**"
+                if PART_BARE_RE.match(text):
+                    j = idx + 1
+                    if j < len(out) and out[j]["kind"] == "para" and out[j]["start_page"] == item["start_page"]:
+                        nxt = clean_text(out[j]["md"])
+                        if len(nxt) <= 40 and not is_chapter_title(nxt):
+                            item["md"] = f"**{normalize_part_text(f'{text} {nxt}')}**"
+                            idx += 1
+        merged.append(item)
+        idx += 1
+    out = merged
+    k = 0
+    while k < len(out) and out[k]["kind"] in ("anchor", "part"):
+        k += 1
+    heading_idxs: list[int] = []
+    canonical_key = heading_key(canonical_title or "")
+    j = k
+    while j < len(out):
+        item = out[j]
+        if item["kind"] == "anchor":
+            j += 1
             continue
-        start = min(page, pending_start) if pending_start else page
-        pending_start = None
-        if start in seen_pages:
+        if item["kind"] == "heading":
+            heading_idxs.append(j)
+            j += 1
             continue
-        seen_pages.add(start)
-        if title in ("目录", "目錄", "目 录"):
-            title = "原书目录"
-        entries.append({"start": start, "title": title})
-    entries.sort(key=lambda e: e["start"])
-    if not entries:
-        return []
-    splits: list[dict] = []
-    if entries[0]["start"] > 1:
-        splits.append({"start": 1, "title": "卷首"})
-    splits.extend(entries)
-    return splits
+        if item["kind"] == "para":
+            text = clean_text(item["md"])
+            key = heading_key(text)
+            if len(text) <= 40 and (
+                CHAPTER_TITLE_RE.match(text)
+                or (canonical_key and key and (key in canonical_key or canonical_key in key))
+            ):
+                heading_idxs.append(j)
+                j += 1
+                continue
+        break
+    chapter_heading: dict | None = None
+    if heading_idxs:
+        first_idx = heading_idxs[0]
+        title = normalize_heading_text(canonical_title or " ".join(md_heading_text(out[i]["md"]) for i in heading_idxs))
+        chapter_heading = out[first_idx]
+        chapter_heading["kind"] = "heading"
+        chapter_heading["level"] = 1
+        chapter_heading["md"] = f"# {title}"
+        for idx in reversed(heading_idxs[1:]):
+            del out[idx]
+    elif canonical_title:
+        insert_at = k if k < len(out) else len(out)
+        start_page = out[insert_at]["start_page"] if insert_at < len(out) else (out[-1]["start_page"] if out else 1)
+        chapter_heading = {
+            "start_page": start_page,
+            "end_page": start_page,
+            "kind": "heading",
+            "level": 1,
+            "md": f"# {normalize_heading_text(canonical_title)}",
+        }
+        out.insert(insert_at, chapter_heading)
+    if chapter_heading:
+        chapter_heading["kind"] = "heading"
+        chapter_heading["level"] = 1
+        chapter_heading["md"] = f"# {md_heading_text(chapter_heading['md'])}"
+    chapter_title_key = heading_key(md_heading_text(chapter_heading["md"])) if chapter_heading else ""
+    num_match = re.match(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*章", md_heading_text(chapter_heading["md"])) if chapter_heading else None
+    chapter_prefix_key = heading_key(num_match.group(0)) if num_match else ""
+    running_pages: set[int] = set()
+    if chapter_prefix_key:
+        for item in out:
+            if item is chapter_heading or item["kind"] != "heading":
+                continue
+            if heading_key(md_heading_text(item["md"])) == chapter_prefix_key:
+                running_pages.add(int(item.get("start_page") or 1))
+    cleaned: list[dict] = []
+    for item in out:
+        if item is chapter_heading:
+            cleaned.append(item)
+            continue
+        if item["kind"] == "heading":
+            text = md_heading_text(item["md"])
+            key = heading_key(text)
+            page = int(item.get("start_page") or 1)
+            if key == chapter_title_key or page in running_pages:
+                continue
+            if is_part_title(text):
+                item["kind"] = "part"
+                item["md"] = f"**{normalize_part_text(text)}**"
+                item.pop("level", None)
+                cleaned.append(item)
+                continue
+            text = normalize_heading_text(text)
+            try:
+                level = int(item.get("level") or 2)
+            except Exception:
+                level = 2
+            level = max(2, min(level, 6))
+            item["level"] = level
+            item["md"] = "#" * level + " " + text
+        elif item["kind"] == "part":
+            text = normalize_part_text(md_heading_text(item["md"]).strip("*").strip())
+            item["md"] = f"**{text}**"
+        cleaned.append(item)
+    return cleaned
+
+
+def collect_headings(items: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for item in items:
+        if item["kind"] != "heading":
+            continue
+        out.append({
+            "text": md_heading_text(item["md"]),
+            "level": int(item.get("level") or 1),
+            "page": int(item.get("start_page") or 1),
+        })
+    return out
 
 
 def split_from_headings(items: list[dict], page_count: int) -> list[dict]:
-    splits = []
+    candidates = []
+    for index, item in enumerate(items):
+        if item["kind"] != "heading":
+            continue
+        text = md_heading_text(item["md"])
+        if is_part_title(text):
+            continue
+        if is_chapter_title(text) or is_front_title(text) or int(item.get("level") or 1) <= 1:
+            candidates.append(index)
+    splits: list[dict] = []
     seen: set[int] = set()
-    for item in items:
-        if item["kind"] == "heading" and item.get("level", 1) <= 1 and item["start_page"] not in seen:
-            seen.add(item["start_page"])
-            title = re.sub(r"^#+\s*", "", item["md"]).strip()
-            splits.append({"start": item["start_page"], "title": title or f"第{item['start_page']}页"})
-    if not splits:
-        return []
-    if splits[0]["start"] > 1:
-        splits.insert(0, {"start": 1, "title": "卷首"})
+    for index in candidates:
+        start = int(items[index]["start_page"])
+        if start in seen:
+            continue
+        seen.add(start)
+        # 同一页开头的连续标题块合成一个标题（如「第3章」+「信息来源」）
+        parts = []
+        j = index
+        while j < len(items):
+            if items[j]["kind"] == "anchor":
+                j += 1
+                continue
+            if items[j]["kind"] == "heading":
+                parts.append(md_heading_text(items[j]["md"]))
+                j += 1
+                continue
+            break
+        title = normalize_heading_text(" ".join(parts)) or f"第{start}页"
+        splits.append({"start": start, "title": title})
     return splits
+
+
+def build_printed_candidates(builder: "Builder", page_count: int) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    for phys in range(1, page_count + 1):
+        value = builder.printed_for(phys)
+        if value:
+            out.setdefault(str(value), []).append(phys)
+    return out
+
+
+def resolve_toc_layout(
+    toc_entries: list[dict],
+    builder: "Builder",
+    page_count: int,
+    items: list[dict],
+    skipped_pages: set[int],
+    pages_by_num: dict[int, dict],
+    first_content_page: int | None,
+) -> tuple[list[dict], list[str]]:
+    """按原书目录页解析出的顺序建立「部分 → 章」结构，并把章对应到物理页。"""
+    warnings: list[str] = []
+    printed_candidates = build_printed_candidates(builder, page_count)
+    headings = []
+    page_heading_keys: dict[int, list[str]] = {}
+    for item in items:
+        if item["kind"] == "heading":
+            text = md_heading_text(item["md"])
+            page = int(item["start_page"])
+            headings.append({"key": heading_key(text), "page": page, "text": text})
+            page_heading_keys.setdefault(page, []).append(heading_key(text))
+        elif item["kind"] == "part":
+            headings.append({"key": heading_key(md_heading_text(item["md"])), "page": int(item["start_page"]), "text": md_heading_text(item["md"]), "part": True})
+
+    def page_is_title(page: int, title: str) -> bool:
+        key = heading_key(title)
+        keys = page_heading_keys.get(page, [])
+        if key and key in keys:
+            return True
+        prefix_match = CHAPTER_TITLE_RE.match(title)
+        if prefix_match and key:
+            pre_key = heading_key(prefix_match.group(0))
+            rem_key = key[len(pre_key):] if key.startswith(pre_key) else ""
+            if pre_key and rem_key:
+                lines = page_text_lines(pages_by_num.get(page, {}))
+                has_prefix = any(len(line) <= 24 and heading_key(line) == pre_key for line in lines)
+                if has_prefix and any(k and (k == rem_key or k in rem_key or rem_key in k) for k in keys):
+                    return True
+        return any(k and len(k) <= len(key) + 10 and key in k for k in keys)
+
+    def find_title_pages(title: str, min_page: int) -> list[int]:
+        return sorted({h["page"] for h in headings if not h.get("part") and h["page"] >= min_page and page_is_title(h["page"], title)})
+
+    def match_heading(title: str, prev_start: int) -> int | None:
+        pages = find_title_pages(title, prev_start)
+        return min(pages) if pages else None
+
+    groups: list[dict] = []
+    current: dict | None = None
+    prev_start = 1
+    for entry in toc_entries:
+        if entry["kind"] == "part":
+            current = {"part": clean_text(entry["title"]), "chapters": []}
+            groups.append(current)
+            continue
+        if entry.get("level", 1) == 2:
+            # 目录里列出的二级条目留在正文里做小标题，不单独拆文件
+            continue
+        if current is None:
+            current = {"part": None, "chapters": []}
+            groups.append(current)
+        title = normalize_heading_text(entry["title"])
+        start: int | None = None
+        printed_page = entry.get("printed_page")
+        if printed_page:
+            candidates = printed_candidates.get(str(printed_page), [])
+            candidates = [p for p in candidates if p >= prev_start] or candidates
+            strong = [p for p in candidates if page_is_title(p, title)]
+            if strong:
+                start = min(strong)
+            elif candidates:
+                start = min(candidates)
+        if start is None:
+            start = match_heading(title, prev_start)
+        if start is None:
+            warnings.append(f"目录条目「{title}」找不到对应正文页，已跳过")
+            continue
+        if start < prev_start:
+            # 同一页不能开始新的一章；用正文标题再找一次
+            retry = match_heading(title, prev_start)
+            if retry is not None:
+                start = retry
+        if start < 1 or start > page_count:
+            warnings.append(f"目录条目「{title}」页码越界，已跳过")
+            continue
+        current["chapters"].append({
+            "start": start,
+            "title": title,
+            "toc_title": title,
+            "headings": [],
+        })
+        prev_start = max(prev_start, start)
+
+    # 目录没列、但在目录第一条之前的正文（如中译本序），按正文标题补一个章节
+    if groups and first_content_page:
+        first_chapter = next((ch for g in groups for ch in g["chapters"]), None)
+        if first_chapter and first_content_page < first_chapter["start"] and first_content_page not in skipped_pages:
+            page = pages_by_num.get(first_content_page)
+            lines = page_text_lines(page) if page else []
+            leading_title = None
+            for keyword in ("中译本序", "中譯本序", "译者序", "譯者序", "推荐序", "推荐語", "推荐语", "前言", "序言", "导言", "導言", "导读", "導讀", "致读者", "致讀者"):
+                if any(keyword in line and len(line) <= 40 for line in lines[:10]):
+                    leading_title = keyword
+                    break
+            if not leading_title:
+                titles = page_title_texts(page) if page else []
+                leading_title = normalize_heading_text(titles[0]) if titles else f"第{first_content_page}页"
+            leading = {"start": first_content_page, "title": leading_title, "toc_title": leading_title, "headings": []}
+            if groups and groups[0].get("part") is None:
+                groups[0]["chapters"].insert(0, leading)
+            else:
+                groups.insert(0, {"part": None, "chapters": [leading]})
+
+    # 部分扉页（只印「第X部分 …」的整页）并入下一章，避免落在上一章末尾
+    prev_chapter_start = 0
+    for group in groups:
+        part_title = group.get("part")
+        chapters = group["chapters"]
+        if part_title and chapters:
+            first = chapters[0]
+            part_key = heading_key(part_title)
+            for phys in range(prev_chapter_start + 1, first["start"]):
+                if phys in skipped_pages or phys not in pages_by_num:
+                    continue
+                page = pages_by_num[phys]
+                lines = page_text_lines(page)
+                if not lines or len("".join(lines)) > 80:
+                    continue
+                line_key = heading_key(" ".join(lines))
+                if part_key and (part_key in line_key or (line_key and line_key in part_key)):
+                    first["start"] = min(first["start"], phys)
+                    break
+        for ch in chapters:
+            prev_chapter_start = max(prev_chapter_start, ch["start"])
+
+    groups = [g for g in groups if g["chapters"]]
+    if not groups:
+        return [], warnings
+    # 按起始页排序，保持部分内的顺序
+    for group in groups:
+        group["chapters"].sort(key=lambda c: c["start"])
+    groups.sort(key=lambda g: min(ch["start"] for ch in g["chapters"]))
+    return groups, warnings
 
 
 def unique_names(splits: list[dict]) -> list[dict]:
@@ -487,7 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, help="输出书文件夹")
     parser.add_argument("--text-layer-pdf", help="OCR 文字层 PDF 路径（需要时显式指定）")
     parser.add_argument("--title", help="书名（默认取 PDF 文件名，自动去掉 -原稿 后缀）")
-    parser.add_argument("--split", choices=["auto", "outline", "titles", "single"], default="auto", help="拆章依据（默认 auto：有书签用书签，否则用一级标题）")
+    parser.add_argument("--split", choices=["auto", "toc", "titles", "single"], default="auto", help="拆章依据（默认 auto：优先原书目录页，没有目录页再用正文标题）")
     parser.add_argument("--report", help="过程报告写到哪（默认写到书文件夹旁边的 <书名>-转换报告.md）")
     args = parser.parse_args(argv)
 
@@ -522,37 +1071,85 @@ def main(argv: list[str] | None = None) -> int:
     offset, verified, estimated, mismatch = compute_printed(pages)
     builder = Builder(pages, page_count, offset, verified, estimated)
     items = builder.build_items()
+    pages_by_num = {p.get("page_idx", 0) + 1: p for p in pages}
+
+    # 原书目录页只作为生成 00-可跳转目录.md 的依据，不转成正文；封面、版权页同样跳过
+    toc_pages, toc_entries = detect_toc(pages)
+    skipped_pages = detect_skipped_pages(pages, toc_pages, title)
+    first_content_page = next(
+        (
+            phys
+            for phys in sorted(pages_by_num)
+            if phys not in skipped_pages and page_text_lines(pages_by_num[phys])
+        ),
+        None,
+    )
 
     # 拆章
     split_mode = args.split
-    splits: list[dict] = []
     split_source = "single"
-    if split_mode in ("auto", "outline"):
-        splits = split_from_outline(pdf, page_count)
-        if splits:
-            split_source = "outline"
-    if not splits and split_mode in ("auto", "titles"):
-        splits = split_from_headings(items, page_count)
-        if splits:
+    groups: list[dict] = []
+    split_warnings: list[str] = []
+    if split_mode in ("auto", "toc"):
+        groups, split_warnings = resolve_toc_layout(
+            toc_entries, builder, page_count, items, skipped_pages, pages_by_num, first_content_page
+        )
+        if groups:
+            split_source = "toc"
+    if not groups and split_mode in ("auto", "titles"):
+        raw_splits = split_from_headings(items, page_count)
+        if raw_splits:
+            groups = [{
+                "part": None,
+                "chapters": [
+                    {"start": s["start"], "title": s["title"], "toc_title": s["title"], "headings": []}
+                    for s in raw_splits
+                ],
+            }]
             split_source = "titles"
-    if not splits:
-        splits = [{"start": 1, "title": title}]
+    if not groups:
+        groups = [{
+            "part": None,
+            "chapters": [{"start": 1, "title": title, "toc_title": title, "headings": []}],
+        }]
         split_source = "single"
-    splits = unique_names(splits)
+
+    # 去掉重复起始页，保证每章至少有一个文件
+    seen_starts: set[int] = set()
+    chapters: list[dict] = []
+    for group in groups:
+        kept = []
+        for chapter in group["chapters"]:
+            if chapter["start"] in seen_starts:
+                continue
+            seen_starts.add(chapter["start"])
+            kept.append(chapter)
+            chapters.append(chapter)
+        group["chapters"] = kept
+    groups = [g for g in groups if g["chapters"]]
+    unique_names(chapters)
 
     # 分文件
     chapter_files: list[dict] = []
     total_images = 0
     missing_images: list[str] = []
-    for index, split in enumerate(splits):
-        start = split["start"]
-        end_exclusive = splits[index + 1]["start"] if index + 1 < len(splits) else page_count + 1
-        if index == 0:
-            file_items = [it for it in items if it["start_page"] < end_exclusive]
-        else:
-            file_items = [it for it in items if start <= it["start_page"] < end_exclusive]
+    for index, chapter in enumerate(chapters):
+        start = chapter["start"]
+        end_exclusive = chapters[index + 1]["start"] if index + 1 < len(chapters) else page_count + 1
+        file_items = [
+            it for it in items
+            if start <= it["start_page"] < end_exclusive and it["start_page"] not in skipped_pages
+        ]
+        if not file_items:
+            chapter["path"] = None
+            split_warnings.append(f"章节「{chapter['title']}」起始页 {start} 没有可输出的内容，已跳过")
+            continue
+        file_items = normalize_chapter_items(file_items, chapter.get("toc_title") or chapter["title"])
+        chapter["headings"] = collect_headings(file_items)
+        if chapter["headings"]:
+            chapter["title"] = chapter["headings"][0]["text"]
         body_md = "\n\n".join(it["md"] for it in file_items).strip()
-        if index > 0:
+        if index > 0 and start not in skipped_pages:
             prev_text = "\n\n".join(part["body"] for part in chapter_files)
             already = f"<!--pdf-page.{start}-->" in prev_text
             if already:
@@ -560,7 +1157,7 @@ def main(argv: list[str] | None = None) -> int:
                 body_md = builder.page_anchor(start) + "\n\n" + body_md
             elif not PAGE_RE.search(body_md) or int(PAGE_RE.search(body_md).group(1)) != start:
                 body_md = builder.page_anchor(start) + "\n\n" + body_md
-        chapter_stem = split["file"][:-3]
+        chapter_stem = chapter["file"][:-3]
         body_md, used_images, missing = rewrite_chapter_images(body_md, chapter_stem, src_images, attachments_dir)
         total_images += used_images
         for item in missing:
@@ -568,28 +1165,65 @@ def main(argv: list[str] | None = None) -> int:
                 missing_images.append(item)
         frontmatter = f'---\npdf: "[[{pdf_ref_name}]]"\n---\n\n'
         full_md = frontmatter + body_md + "\n"
-        path = out / split["file"]
+        path = out / chapter["file"]
         path.write_text(full_md, encoding="utf-8")
         anchor_pages = parse_anchor_pages(body_md)
         printed_pages = parse_printed_pages(body_md)
-        chapter_files.append({
-            "path": split["file"],
-            "title": split["title"],
-            "start": min(anchor_pages) if anchor_pages else start,
-            "end": max(anchor_pages) if anchor_pages else end_exclusive - 1,
-            "printed": printed_pages,
-            "body": body_md,
-        })
+        chapter["path"] = chapter["file"]
+        chapter["start"] = min(anchor_pages) if anchor_pages else start
+        chapter["end"] = max(anchor_pages) if anchor_pages else end_exclusive - 1
+        chapter["printed"] = printed_pages
+        chapter["body"] = body_md
+        chapter_files.append(chapter)
 
-    # 可跳转目录
+    # 可跳转目录：以原书目录页结构为基准（部分只加粗，不使用 Markdown 标题），补充正文小标题
     index_lines = [f"# {title} · 可跳转目录", ""]
-    for chapter in chapter_files:
-        printed = ""
-        if chapter["printed"]:
-            printed = f" · 印刷页 p.{chapter['printed'][0]}" + (f"–{chapter['printed'][-1]}" if len(chapter["printed"]) > 1 else "")
-        pages_label = f"PDF 第 {chapter['start']} 页" if chapter["start"] == chapter["end"] else f"PDF 第 {chapter['start']}–{chapter['end']} 页"
-        link_name = chapter["path"][:-3]
-        index_lines.append(f"- [[{link_name}|{chapter['title']}]] — {pages_label}{printed}")
+    for group in groups:
+        if group.get("part"):
+            if index_lines and index_lines[-1] != "":
+                index_lines.append("")
+            index_lines.append(f"**{group['part']}**")
+            index_lines.append("")
+        for chapter in group["chapters"]:
+            if not chapter.get("path"):
+                continue
+            printed = ""
+            if chapter.get("printed"):
+                printed = f" · 印刷页 p.{chapter['printed'][0]}" + (
+                    f"–{chapter['printed'][-1]}" if len(chapter["printed"]) > 1 else ""
+                )
+            pages_label = (
+                f"PDF 第 {chapter['start']} 页"
+                if chapter["start"] == chapter["end"]
+                else f"PDF 第 {chapter['start']}–{chapter['end']} 页"
+            )
+            link_name = chapter["path"][:-3]
+            index_lines.append(f"- [[{link_name}|{chapter['title']}]] — {pages_label}{printed}")
+            chapter_key = heading_key(chapter["title"])
+            num_match = re.match(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*章", chapter["title"])
+            chapter_prefix_key = heading_key(num_match.group(0)) if num_match else ""
+            running_pages = {
+                h["page"] for h in chapter.get("headings", [])
+                if chapter_prefix_key and heading_key(h["text"]) == chapter_prefix_key
+            }
+            seen_subkeys: set[str] = set()
+            for heading in chapter.get("headings", []):
+                if heading["level"] not in (2, 3):
+                    continue
+                if heading["page"] in running_pages:
+                    continue
+                sub_key = heading_key(heading["text"])
+                if sub_key == chapter_key or sub_key in seen_subkeys:
+                    continue
+                if heading_key(chapter["title"]).endswith(sub_key) and heading["page"] == chapter["start"]:
+                    continue
+                seen_subkeys.add(sub_key)
+                link_heading = heading["text"].replace("|", "｜").replace("#", "＃").replace("[", "［").replace("]", "］")
+                sub_label = f"PDF 第 {heading['page']} 页"
+                printed_sub = builder.printed_for(heading["page"])
+                if printed_sub:
+                    sub_label += f" · 印刷页 p.{printed_sub}"
+                index_lines.append(f"  - [[{link_name}#{link_heading}|{link_heading}]] — {sub_label}")
     index_lines.append("")
     index_frontmatter = f'---\npdf: "[[{pdf_ref_name}]]"\n---\n\n'
     (out / "00-可跳转目录.md").write_text(index_frontmatter + "\n".join(index_lines), encoding="utf-8")
@@ -598,8 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
     files_json = []
     for chapter in chapter_files:
         entry = {"path": chapter["path"], "pdfPages": [chapter["start"], chapter["end"]]}
-        if chapter["printed"]:
-            entry["printedPages"] = chapter["printed"][0] if chapter["printed"][0] == chapter["printed"][-1] else f"{chapter['printed'][0]}-{chapter['printed'][-1]}"
+        if chapter.get("printed"):
+            entry["printedPages"] = (
+                chapter["printed"][0]
+                if chapter["printed"][0] == chapter["printed"][-1]
+                else f"{chapter['printed'][0]}-{chapter['printed'][-1]}"
+            )
         files_json.append(entry)
     book_id = "lunzhu2md-" + hashlib.sha1(f"{title}:{page_count}".encode("utf-8")).hexdigest()[:10]
     book_json = {
@@ -615,6 +1253,9 @@ def main(argv: list[str] | None = None) -> int:
         "files": files_json,
         "generator": "pdf-book2md 0.2.0",
     }
+    skipped_ranges = compact_ranges(skipped_pages)
+    if skipped_ranges:
+        book_json["skippedPages"] = skipped_ranges
     book_json_path = attachments_dir / "book.json"
     book_json_path.write_text(json.dumps(book_json, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -622,7 +1263,9 @@ def main(argv: list[str] | None = None) -> int:
     report_path = Path(args.report).resolve() if args.report else (out.parent / f"{title}-转换报告.md")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     covered = sorted({p for c in chapter_files for p in parse_anchor_pages(c["body"])})
-    missing_pages = [p for p in range(1, page_count + 1) if p not in covered]
+    covered_set = set(covered)
+    required_pages = [p for p in range(1, page_count + 1) if p not in skipped_pages]
+    missing_pages = [p for p in required_pages if p not in covered_set]
     estimated_pages = sorted(estimated.keys())
     report = [
         f"# 转换报告 · {title}",
@@ -631,14 +1274,17 @@ def main(argv: list[str] | None = None) -> int:
         f"- 输入 PDF：{pdf.name}（{page_count} 页）",
         f"- 主用 PDF：{pdf_ref_name}" + ("（OCR 文字层版本）" if text_layer_src else "（原件，无 OCR 副本）"),
         f"- 原始底稿：{original_pdf_name}" + ("" if text_layer_src else "（与主用同一份）"),
-        f"- 拆章依据：{ {'outline': 'PDF 书签目录', 'titles': 'MinerU 一级标题', 'single': '整本一个文件'}[split_source] }，共 {len(chapter_files)} 个章节文件",
+        f"- 拆章依据：{ {'toc': '原书目录页', 'titles': '正文标题', 'single': '整本一个文件'}[split_source] }，共 {len(chapter_files)} 个章节文件",
         f"- 页码偏移 printedPageOffset：{offset if offset is not None else '未能推定'}（物理页 = 印刷页 + 偏移）",
         f"- 实测到印刷页码的页：{len(verified)} 页；按偏移推定的页：{len(estimated_pages)} 页；没有印刷页锚点的页：{page_count - len(verified) - len(estimated_pages)} 页",
         f"- 跨页接缝锚点（插在段中）：{len(builder.continuation_pages)} 处；涉及页：{sorted(set(builder.continuation_pages)) if builder.continuation_pages else '无'}",
-        f"- 正文锚点覆盖：{len(covered)}/{page_count} 页" + ("（全覆盖）" if not missing_pages else f"，缺：{missing_pages[:50]}"),
+        f"- 不转成正文的页（skippedPages）：{skipped_ranges if skipped_ranges else '无'}",
+        f"- 正文锚点覆盖：{len(covered_set & set(required_pages))}/{len(required_pages)} 页" + ("（全覆盖）" if not missing_pages else f"，缺：{missing_pages[:50]}"),
         f"- 图片：已复制 {total_images} 张到 attachments/<笔记名>/，每篇笔记内按 image-001… 编号" + (f"；缺失 {len(missing_images)} 张：{missing_images[:20]}" if missing_images else ""),
         f"- 书的配对信息：attachments/book.json",
     ]
+    for warning in split_warnings:
+        report.append(f"- 提示：{warning}")
     if estimated_pages:
         report.append(f"- **待核（推定印刷页）**：未读到明确页码、已按邻近实测页偏移补齐的 {len(estimated_pages)} 页：" + "、".join(str(p) for p in estimated_pages) + "。请抽查。")
     if mismatch:
@@ -652,7 +1298,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"完成：{out}")
     print(f"  章节文件 {len(chapter_files)} 个；book.json id={book_id}；printedPageOffset={offset}")
     print(f"  PDF：{pdf_ref_name} / 原稿 {original_pdf_name}；图片 {total_images} 张；报告 {report_path}")
-    print(f"  锚点覆盖 {len(covered)}/{page_count} 页" + ("" if not missing_pages else f"，缺页 {missing_pages[:20]}"))
+    print(f"  跳过页 {len(skipped_pages)} 页；锚点覆盖 {len(covered_set & set(required_pages))}/{len(required_pages)} 页" + ("" if not missing_pages else f"，缺页 {missing_pages[:20]}"))
     if missing_pages or missing_images:
         return 1
     return 0

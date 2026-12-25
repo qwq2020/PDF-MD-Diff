@@ -94,6 +94,26 @@ def main(argv: list[str] | None = None) -> int:
     page_count = book.get("pageCount")
     if not isinstance(page_count, int) or page_count <= 0:
         errors.append("book.json 缺少有效的 pageCount")
+        page_count = 0
+
+    skipped_pages: set[int] = set()
+    raw_skipped = book.get("skippedPages", [])
+    if not isinstance(raw_skipped, list):
+        errors.append("book.json 的 skippedPages 应为 [[起始页, 结束页], ...] 数组")
+        raw_skipped = []
+    for item in raw_skipped:
+        if (
+            not isinstance(item, list)
+            or len(item) != 2
+            or not all(isinstance(v, int) for v in item)
+        ):
+            errors.append(f"book.json 的 skippedPages 条目格式不对：{item!r}（应为 [起始页, 结束页]）")
+            continue
+        start, end = item
+        if start < 1 or end < start or (page_count and end > page_count):
+            errors.append(f"book.json 的 skippedPages 范围越界或倒序：{item!r}")
+            continue
+        skipped_pages.update(range(start, end + 1))
 
     for field in ("version", "id", "title", "pdf", "pageCount", "writingMode", "files"):
         if field not in book:
@@ -219,6 +239,10 @@ def main(argv: list[str] | None = None) -> int:
     for p in all_pages:
         counts[p] = counts.get(p, 0) + 1
     for p in range(1, page_count + 1):
+        if p in skipped_pages:
+            if counts.get(p, 0) > 0:
+                warnings.append(f"第 {p} 页登记为不转正文（skippedPages），但正文里仍出现了锚点")
+            continue
         if counts.get(p, 0) == 0 and not args.allow_partial:
             errors.append(f"第 {p} 页没有任何锚点")
     for p, c in counts.items():
@@ -231,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
                 warnings.append(f"物理页 {p} 在 {len(occ_files)} 个文件里出现（续页锚点，合法）")
 
     print(f"书文件夹：{root}")
-    print(f"页数：{page_count}，章节文件：{len(entries)}，锚点出现总次数：{len(all_pages)}，引用图片：{len(referenced_images)} 张")
+    print(f"页数：{page_count}（不转正文 {len(skipped_pages)} 页），章节文件：{len(entries)}，锚点出现总次数：{len(all_pages)}，引用图片：{len(referenced_images)} 张")
     print(f"PDF：主用 {pdf_name}；原始底稿 {original_name}；book.json：attachments/book.json")
     for w in warnings[:30]:
         print(f"  提示：{w}")

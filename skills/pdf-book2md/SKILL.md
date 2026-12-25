@@ -1,6 +1,6 @@
 ---
 name: pdf-book2md
-description: 把整本 PDF（含纯扫描件）转成与 Obsidian 插件 PDF-MD Diff（id `pdf-md-diff`）配套的 Markdown 书文件夹。自动检测 PDF 是否有文字层，没有则用 OCRmyPDF 生成文字层版本；调用 MinerU 精准解析 API（vlm 模型，超过 200 页自动分片续跑）把 PDF 转成结构化结果；严格按 references/anchors.md 约定输出新方案书文件夹：分章 Markdown、主用 书名.pdf、原始底稿 书名-原稿.pdf、attachments/book.json、attachments/笔记名/image-001 图片，原始数据打包归档在书文件夹外。当用户说「把这本书的 PDF 转成 Markdown / 导入 Obsidian / 给扫描版 PDF 加文字层并转 Markdown / 用 MinerU 转书并配上页码锚点」时使用。
+description: 把整本 PDF（含纯扫描件）转成与 Obsidian 插件 PDF-MD Diff 配套的 Markdown 书文件夹。自动检测 PDF 是否有文字层，没有则用 OCRmyPDF 生成文字层版本；调用 MinerU 精准解析 API（vlm 模型，超过 200 页自动分片续跑）把 PDF 转成结构化结果；严格按 references/anchors.md 约定输出新方案书文件夹：分章 Markdown、主用 书名.pdf、原始底稿 书名-原稿.pdf、attachments/book.json、attachments/笔记名/image-001 图片，原始数据打包归档在书文件夹外。当用户说「把这本书的 PDF 转成 Markdown / 导入 Obsidian / 给扫描版 PDF 加文字层并转 Markdown / 用 MinerU 转书并配上页码锚点」时使用。
 ---
 
 # pdf-book2md：PDF → 与 PDF-MD Diff 配套的书文件夹
@@ -51,7 +51,7 @@ uv run --with pymupdf --with requests --with ocrmypdf python <技能目录>/scri
 
 - `--no-ocr` 跳过 OCR；`--skip-mineru` 只用工作目录里已有的 MinerU 结果重新整理；
 - `--chunk-pages 200`；`--start N --end M` 只跑一段页码试跑（自动跳过全量覆盖检查，且不归档、保留工作目录）；
-- `--split auto|outline|titles|single`；`--title "书名"`；
+- `--split auto|toc|titles|single`（默认 `auto`：优先识别原书目录页，不再用 PDF 书签）；`--title "书名"`；
 - `--work-dir <目录>` 指定工作目录（默认 `<成品同级>/.pdf-book2md-work/<书名>/`）；
 - `--archive-dir <目录>` 指定归档目录（默认 `<成品同级>/_归档/`）；
 - `--no-archive` 成功后直接删除原始数据（不建议，重做要重新花 OCR 时间和 MinerU 额度）；`--keep-work` 保留工作目录。
@@ -63,19 +63,24 @@ uv run --with pymupdf --with requests --with ocrmypdf python <技能目录>/scri
 3. `mineru_convert.py <pdf> --out <工作目录>/MinerU [--start N --end M]` —— 分片提交 MinerU 精准解析（默认 `vlm` 模型、`ds_ocr=true`），结果存 `chunks/<编号>/raw/`，合并成 `merged_layout.json` + `images/`，进度记在 `manifest.json`，中断后重跑同一命令自动续上。
 4. `build_book.py --pdf <原件.pdf> --mineru <工作目录>/MinerU --out <成品书文件夹> [--title 书名] [--text-layer-pdf <OCR 文字层 PDF>] [--report <报告.md>] [--split auto]` —— 整理成书文件夹；需要 OCR 文字层时显式传 `--text-layer-pdf`。
 5. `check_book.py <成品书文件夹> [--allow-partial]` —— 校验新目录结构、锚点覆盖、frontmatter、`attachments/book.json`、图片链接与命名；必须 PASS。
+6. `sync_book.py <书文件夹> [--fix]` —— 手动增删、重命名章节或删掉部分页面后，检查并按实际 Markdown 重新同步 `attachments/book.json`（`files`、`pdfPages`、`printedPages`、`skippedPages` 等）；默认只检查，加 `--fix` 才写回，已有的 `conventions` 等扩展字段保留。可用 `uv run --with pymupdf python sync_book.py <书文件夹> --fix` 运行（有 pymupdf 才能从 PDF 读取最新总页数）。
 
 ## 整理规则（build_book.py 已实现，改动前先读 anchors.md）
 
-- 拆章：有 PDF 书签目录时按书签（跳过「第X部分」分卷页并并入下一章；书签「目录」命名 `原书目录`），否则按 MinerU 一级标题，再否则整本一个文件；文件名 `01-标题.md`、`02-标题.md`。
+- 拆章：识别原书目录页（不读 PDF 书签），以原目录页的文字结构为基准，最后用正文标题兜底；目录列出的条目生成章节文件，文件名 `01-标题.md`、`02-标题.md`。
+- 原书目录页只用来生成 `00-可跳转目录.md`，不再单独输出成 Markdown。可跳转目录以原目录页为基准：「第X部分」只加粗分组，不用 Markdown 标题；目录列出的一级章节统一用 `#`，并把「第X章」和章名合并成一行；章节内部的小标题用 `##`/`###` 补在章下面。
+- 封面、书名页、扉页、原书目录页、版权/出版信息页不转正文，登记到 `book.json.skippedPages`；序言、推荐序、致读者、导言、正文、附录保留。
 - PDF 命名：有 OCR 文字层时，主用文件 `out/<书名>.pdf` 是文字层版本，原件另存 `out/<书名>-原稿.pdf`；没有文字层时主用就是原件副本，不另存 `-原稿`。frontmatter 指向主用文件。
 - 每个章节文件 frontmatter 写 `pdf: "[[<书名>.pdf]]"`，`00-可跳转目录.md` 也带同样 frontmatter，但不列进 `book.json` 的 `files`。
-- 每个物理页一个 `<!--pdf-page.N-->`，紧跟印刷页 `<!--p.M-->`（无可靠印刷页的页不写 `p` 锚点）；空白页也写锚点并独占一段。
+- 每个转成正文的物理页一个 `<!--pdf-page.N-->`，紧跟印刷页 `<!--p.M-->`（无可靠印刷页的页不写 `p` 锚点）；空白页、插图页也写锚点并独占一段；`skippedPages` 里的页不写锚点。
 - 段落跨页：MinerU `layout.json` 里 `cross_page: true` 的 span 属于下一页开头，锚点直接插在该 span 文字之前（段中接缝）。
 - 一页跨两个文件：锚点在上一个文件里，下一个文件开头写同形式的「续页锚点」独占一段。
 - 页首就是章标题时：物理页锚点独占一段放在标题前；印刷页锚点与标题分开，留在标题后。
 - 图片：每篇笔记的图片复制到 `attachments/<笔记名>/image-001.ext` 并改写为相对链接；没有图片不建空目录。
 - 印刷页偏移 `printedPageOffset` 取「物理页 − 印刷页」众数；未读到页码的页按邻近实测页偏移补齐并列入报告待核；与偏移不符的页码跳号也列待核。
-- `attachments/book.json` 第 2 版字段：`version`、`id`（`lunzhu2md-` + 书名哈希 10 位）、`title`、`pdf`（主用 `<书名>.pdf`）、`originalPdf`（有 OCR 时为 `<书名>-原稿.pdf`，否则同 `pdf`）、`pageCount`、`printedPageOffset`、`writingMode: horizontal-tb`、`indexNote: 00-可跳转目录.md`、`files[{path, pdfPages, printedPages}]`、`generator`。
+- 标题规则：正文章一级标题统一 `#`，「第X章」与章名合并成一行（不按原书排版拆行）；正文小标题用 `##`/`###`；「第X部分」只加粗、不用 Markdown 标题。
+- `attachments/book.json` 第 2 版字段：`version`、`id`（`lunzhu2md-` + 书名哈希 10 位）、`title`、`pdf`（主用 `<书名>.pdf`）、`originalPdf`（有 OCR 时为 `<书名>-原稿.pdf`，否则同 `pdf`）、`pageCount`、`printedPageOffset`、`writingMode: horizontal-tb`、`indexNote: 00-可跳转目录.md`、`files[{path, pdfPages, printedPages}]`、`skippedPages`（可选，不转正文的物理页范围）、`generator`。
+- 用户手动改过书文件夹（删章、改名、删页）后，用 `sync_book.py <书文件夹> --fix` 同步 `book.json`；脚本只更新 `book.json`，不会改 Markdown 和 `00-可跳转目录.md`。若删改过章节文件，还要看看脚本提示的 `00-可跳转目录.md` 失效链接并手动更新目录链接。
 - 过程报告默认写到书文件夹旁边的 `<书名>-转换报告.md`（`--report` 可改）；完成后把其中的**待核项**（推定页码、跳号、缺页、空白页、缺失图片）转述给用户。
 
 ## 注意

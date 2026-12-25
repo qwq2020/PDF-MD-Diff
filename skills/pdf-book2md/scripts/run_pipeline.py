@@ -18,7 +18,7 @@ MinerU 原料、OCR 临时文件、过程报告放在书文件夹外的工作目
     --skip-mineru      跳过 MinerU 调用，只用工作目录里已有的 MinerU 结果重新整理
     --chunk-pages 200  每片页数
     --start N --end M  只解析某段页码范围（测试用；此时自动跳过全量自检）
-    --split auto|outline|titles|single
+    --split auto|toc|titles|single
     --work-dir <目录>  指定工作目录（放 MinerU 原料与过程报告）
     --archive-dir <目录> 指定原始数据归档目录
     --no-archive       成功后不打包，直接删除工作目录（不建议，以后重做要重新花 MinerU 额度）
