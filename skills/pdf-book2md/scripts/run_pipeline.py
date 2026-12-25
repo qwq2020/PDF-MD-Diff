@@ -34,6 +34,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+import book_card as bc
+
 SCRIPTS = Path(__file__).resolve().parent
 
 
@@ -76,7 +78,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--archive-dir", help="原始数据归档目录（默认书文件夹同级的 _归档/）")
     parser.add_argument("--no-archive", action="store_true", help="成功后直接删除原始数据，不打包归档")
     parser.add_argument("--keep-work", action="store_true", help="成功后保留工作目录")
+    parser.add_argument("--template", help="书籍卡模板路径（默认读 .env.local 的 PDF_BOOK2MD_TEMPLATE）")
+    parser.add_argument("--metadata-json", help="补充元数据 JSON（author/publisher/published_date/edition/summary/tags/summaries）")
+    parser.add_argument("--vault", help="用于扫描已有 doc_id 的知识库根目录（默认读 PDF_BOOK2MD_VAULT）")
+    parser.add_argument("--doc-id-start", help="从指定编号开始分配 doc_id，例如 book-0043")
     args = parser.parse_args(argv)
+
+    try:
+        template_path, _ = bc.load_template(args.template)
+    except bc.BookCardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     pdf = Path(args.pdf).resolve()
     out = Path(args.out).resolve()
@@ -118,16 +130,23 @@ def main(argv: list[str] | None = None) -> int:
     build_args = [
         "--pdf", str(pdf), "--mineru", str(mineru_dir), "--out", str(out),
         "--split", args.split, "--title", title, "--report", str(report_path),
+        "--template", str(template_path),
     ]
+    if args.metadata_json:
+        build_args += ["--metadata-json", str(Path(args.metadata_json).resolve())]
+    if args.vault:
+        build_args += ["--vault", str(Path(args.vault).resolve())]
+    if args.doc_id_start:
+        build_args += ["--doc-id-start", args.doc_id_start]
     if text_layer.exists():
         build_args += ["--text-layer-pdf", str(text_layer)]
     code = run("build_book.py", *build_args)
     if code not in (0, 1):
         return code
 
-    check_args = [str(out)]
-    if args.start and args.end:
-        check_args.append("--allow-partial")
+    check_args = [str(out), "--template", str(template_path)]
+    if args.vault:
+        check_args += ["--vault", str(Path(args.vault).resolve())]
     code = run("check_book.py", *check_args)
     if code != 0:
         print(f"自检未通过，工作目录保留在：{work_dir}", file=sys.stderr)

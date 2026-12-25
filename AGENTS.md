@@ -19,6 +19,8 @@ tests/fixtures/         公版《新史學》样例书与排印本 PDF，端到�
 
 锚点、frontmatter `pdf`、书文件夹、`book.json`、疑字清单链接与条目写法（含判定、存疑记号）、修订请求格式以 `skills/pdf-book2md/references/anchors.md` 为唯一源；`skills/pdf-book2md/references/division-of-labor.md` 是脚本、AI、用户分工说明。同一份文件不再在 `docs/` 下保留副本。约定要变时：直接改这两份文件并补测试，然后改插件代码、补测试。Skill 的实际安装入口（如 `.user_skills/pdf-book2md`）应通过目录联接或同步指向本目录，不要另存一份内容副本。
 
+书籍卡 frontmatter 由 Skill 每次运行时读取外部模板生成：本机 `.env.local`（已忽略、不提交）配置 `PDF_BOOK2MD_TEMPLATE` 与 `PDF_BOOK2MD_VAULT`，对应脚本参数 `--template` / `--vault`；模板缺失或无法解析时脚本必须显式报错停止。生成文件包含 `book-XXXX` 唯一 `doc_id`，`check_book.py` 按模板校验字段顺序、文章元数据与全库 `doc_id` 唯一性。
+
 插件不识字，也不自己改内容；整页修订由对话里的 AI 用 skill 完成，插件只生成「本页修订请求」（格式见 `obsidian/src/core/revision.ts`）。例外只有用户逐条点了才写的两处：补页码锚点（预览后写入）、判字（用户定字后改正文那个字、勾疑字清单、在 AI 校注补一行，见 `obsidian/src/core/suspects.ts`）；对不上原样的一律不写。判字读写疑字清单与校注的写法见 `skills/pdf-book2md/references/anchors.md` 第六节。
 
 ## 测试

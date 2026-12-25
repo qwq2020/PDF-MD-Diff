@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pymupdf
 
+import book_card as bc
+
 PAGE_RE = re.compile(r"<!--pdf-page\.(\d+)-->")
 PRINTED_RE = re.compile(r"<!--p\.([^>]+?)-->")
 PART_TITLE_RE = re.compile(r"^第\s*[一二三四五六七八九十百千零〇两\d]+\s*部分")
@@ -42,6 +44,9 @@ COVER_TITLE_RE = re.compile(r"^(封面|封底|书名页|書名頁|扉页|扉頁)
 INVALID_FILENAME_RE = re.compile(r'[\\/:*?"<>|\r\n\t]+')
 IMAGE_MD_RE = re.compile(r'(!\[[^\]]*\]\()([^)]+)(\))')
 HTML_IMG_RE = re.compile(r'(<img\b[^>]*?\bsrc=["\'])([^"\']+)(["\'])', re.IGNORECASE)
+NOTE_TITLE_RE = re.compile(r"^(?:注释|注|註釋|注釋|註解|注文)$")
+NOTE_ENTRY_RE = re.compile(r"^\s*(?:\[\s*(\d+)\s*\]|〔\s*(\d+)\s*〕|【\s*(\d+)\s*】|（\s*(\d+)\s*）|\(\s*(\d+)\s*\))\s*")
+BODY_MARKER_RE = re.compile(r"(?<![\s\d])(?:\[\s*(\d+)\s*\](?!:)|〔\s*(\d+)\s*〕|【\s*(\d+)\s*】|（\s*(\d+)\s*）|\(\s*(\d+)\s*\))")
 
 
 def smart_concat(parts: list[str]) -> str:
@@ -726,6 +731,179 @@ def normalize_chapter_items(items: list[dict], canonical_title: str | None = Non
     return cleaned
 
 
+def marker_number(match: re.Match[str]) -> int:
+    return int(next(g for g in match.groups() if g is not None))
+
+
+def is_note_title_item(item: dict) -> bool:
+    if item.get("kind") not in ("heading", "para"):
+        return False
+    text = md_heading_text(item["md"]) if item["kind"] == "heading" else clean_text(item["md"])
+    return bool(NOTE_TITLE_RE.match(text.strip()))
+
+
+def convert_chapter_footnotes(items: list[dict]) -> tuple[list[dict], dict]:
+    """按 anchors.md 第三节把一章的脚注改成 Markdown 脚注：正文 [^n]，文末 --- 后 [^n]: 定义。
+
+    注意区由「注释/注」标题或文末连续编号的注文块识别；定义移到章末分隔线后，
+    去掉注释标题；定义开头不写锚点，跨页接缝锚点/独立锚点保留在注文里的原位置。
+    """
+    stats: dict = {"notes": 0, "warnings": []}
+    heading_idx = None
+    for i, it in enumerate(items):
+        if is_note_title_item(it):
+            if any(x.get("kind") == "para" and NOTE_ENTRY_RE.match(x.get("md", "")) for x in items[i + 1:]):
+                heading_idx = i
+    if heading_idx is not None:
+        body_items = items[:heading_idx]
+        note_region = items[heading_idx + 1:]
+    else:
+        j = len(items) - 1
+        nums: list[int] = []
+        start_idx = None
+        while j >= 0:
+            it = items[j]
+            if it.get("kind") == "anchor":
+                j -= 1
+                continue
+            if it.get("kind") == "para":
+                m = NOTE_ENTRY_RE.match(it["md"])
+                if m:
+                    nums.append(marker_number(m))
+                    start_idx = j
+                    j -= 1
+                    continue
+            break
+        if start_idx is None:
+            return items, stats
+        nums.reverse()
+        if not (nums and nums[0] == 1 and nums == list(range(1, len(nums) + 1))):
+            return items, stats
+        body_items = items[:start_idx]
+        note_region = items[start_idx:]
+
+    notes: list[dict] = []
+    region_out: list[tuple[str, dict | int]] = []
+    pending_anchors: list[dict] = []
+    for it in note_region:
+        kind = it.get("kind")
+        if kind == "anchor":
+            pending_anchors.append(it)
+            continue
+        if kind not in ("para", "heading"):
+            stats["warnings"].append(f"注释区里有暂不支持自动转换的块（{kind}），未自动转换")
+            return items, {"notes": 0, "warnings": stats["warnings"]}
+        md = md_heading_text(it["md"]) if kind == "heading" else it["md"]
+        m = NOTE_ENTRY_RE.match(md)
+        if m:
+            for anchor in pending_anchors:
+                region_out.append(("anchor", anchor))
+            pending_anchors = []
+            content = md[m.end():].strip()
+            notes.append({
+                "old": marker_number(m),
+                "paras": [content] if content else [""],
+                "start_page": it["start_page"],
+                "end_page": it.get("end_page", it["start_page"]),
+            })
+            region_out.append(("note", len(notes) - 1))
+            continue
+        if not notes:
+            stats["warnings"].append("注释区里第一条就不是带编号的注文，未自动转换")
+            return items, {"notes": 0, "warnings": stats["warnings"]}
+        anchored = "".join(a["md"] for a in pending_anchors)
+        pending_anchors = []
+        text = md.strip()
+        notes[-1]["paras"].append((anchored + text) if anchored else text)
+        notes[-1]["end_page"] = max(notes[-1]["end_page"], it.get("start_page", notes[-1]["end_page"]))
+    for anchor in pending_anchors:
+        region_out.append(("anchor", anchor))
+    if not notes:
+        return items, stats
+
+    old_nums = [n["old"] for n in notes]
+    count = len(notes)
+    mapping: dict[int, int] | None
+    if old_nums == list(range(1, count + 1)):
+        mapping = {n: n for n in old_nums}
+        mode = "preserve"
+    elif len(set(old_nums)) == count:
+        mapping = {old: new for new, old in enumerate(old_nums, start=1)}
+        mode = "renumber"
+    else:
+        mapping = None
+        mode = "order"
+
+    if mapping is not None:
+        found: set[int] = set()
+        allowed = set(mapping)
+
+        def replace_known(match: re.Match[str]) -> str:
+            num = marker_number(match)
+            if num in allowed:
+                found.add(num)
+                return f"[^{mapping[num]}]"
+            return match.group(0)
+
+        for it in body_items:
+            if it.get("kind") in ("para", "heading"):
+                it["md"] = BODY_MARKER_RE.sub(replace_known, it["md"])
+        missing = sorted(allowed - found)
+        if missing:
+            stats["warnings"].append(f"注释编号 {missing} 在正文里没找到对应注号，未替换引用")
+        new_nums = [mapping[old] for old in old_nums]
+    else:
+        occurrences = 0
+        allowed = set(old_nums)
+        for it in body_items:
+            if it.get("kind") in ("para", "heading"):
+                occurrences += sum(1 for m in BODY_MARKER_RE.finditer(it["md"]) if marker_number(m) in allowed)
+        if occurrences != count:
+            stats["warnings"].append(
+                f"注释原编号有重复且正文注号匹配数（{occurrences}）与注释条数（{count}）不一致，未自动转换"
+            )
+            return items, {"notes": 0, "warnings": stats["warnings"]}
+        counter = [0]
+
+        def replace_in_order(match: re.Match[str]) -> str:
+            num = marker_number(match)
+            if num in allowed:
+                counter[0] += 1
+                return f"[^{counter[0]}]"
+            return match.group(0)
+
+        for it in body_items:
+            if it.get("kind") in ("para", "heading"):
+                it["md"] = BODY_MARKER_RE.sub(replace_in_order, it["md"])
+        new_nums = list(range(1, count + 1))
+
+    new_items = list(body_items)
+    hr_page = notes[0]["start_page"]
+    new_items.append({"start_page": hr_page, "end_page": hr_page, "kind": "hr", "md": "---"})
+    for tag, value in region_out:
+        if tag == "anchor":
+            new_items.append(dict(value))  # type: ignore[arg-type]
+            continue
+        note = notes[int(value)]
+        parts: list[str] = []
+        for para in note["paras"]:
+            lines = para.split("\n")
+            lines[0] = lines[0].strip()
+            block = "\n".join([lines[0]] + [("    " + ln) if ln.strip() else "" for ln in lines[1:]])
+            parts.append(block)
+        text = parts[0] + "".join("\n\n    " + p for p in parts[1:])
+        num = new_nums[int(value)]
+        new_items.append({
+            "start_page": note["start_page"],
+            "end_page": note["end_page"],
+            "kind": "para",
+            "md": f"[^{num}]: {text}".rstrip(),
+        })
+    stats["notes"] = count
+    stats["mode"] = mode
+    return new_items, stats
+
+
 def collect_headings(items: list[dict]) -> list[dict]:
     out: list[dict] = []
     for item in items:
@@ -1038,7 +1216,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--title", help="书名（默认取 PDF 文件名，自动去掉 -原稿 后缀）")
     parser.add_argument("--split", choices=["auto", "toc", "titles", "single"], default="auto", help="拆章依据（默认 auto：优先原书目录页，没有目录页再用正文标题）")
     parser.add_argument("--report", help="过程报告写到哪（默认写到书文件夹旁边的 <书名>-转换报告.md）")
+    parser.add_argument("--template", help="书籍卡模板路径（默认读 .env.local 的 PDF_BOOK2MD_TEMPLATE）")
+    parser.add_argument("--metadata-json", help="补充元数据 JSON（author/publisher/published_date/edition/summary/tags/summaries）")
+    parser.add_argument("--vault", help="用于扫描已有 doc_id 的知识库根目录（默认读 PDF_BOOK2MD_VAULT）")
+    parser.add_argument("--doc-id-start", help="从指定编号开始分配 doc_id，例如 book-0043（默认自动取库内最大编号 +1）")
     args = parser.parse_args(argv)
+
+    try:
+        template_path, template_fields = bc.load_template(args.template)
+        metadata_overrides = bc.load_metadata_json(args.metadata_json)
+    except bc.BookCardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     pdf = Path(args.pdf).resolve()
     out = Path(args.out).resolve()
@@ -1062,6 +1251,75 @@ def main(argv: list[str] | None = None) -> int:
     attachments_dir = out / "attachments"
     attachments_dir.mkdir(exist_ok=True)
     src_images = mineru / "images"
+
+    vault = bc.resolve_vault_path(args.vault)
+    if not vault and not args.doc_id_start:
+        print(
+            "无法分配 doc_id：未配置 PDF_BOOK2MD_VAULT，也未传入 --vault 或 --doc-id-start。\n"
+            f"请在 {bc.REPO_ROOT / '.env.local'} 中配置知识库根目录后重试；本次转换已停止。",
+            file=sys.stderr,
+        )
+        return 2
+    vocab = bc.load_tag_vocab(vault)
+    book_meta, meta_sources, meta_warnings = bc.collect_book_metadata(
+        pdf, out, title, metadata_overrides, vocab
+    )
+    for warning in meta_warnings:
+        print(f"提示：{warning}", file=sys.stderr)
+    summaries = metadata_overrides.get("summaries")
+    if not isinstance(summaries, dict):
+        summaries = {}
+
+    scan_roots = [root for root in (vault, out) if root]
+    existing_ids = bc.collect_doc_ids(scan_roots)
+    used_ids = set(existing_ids)
+    if args.doc_id_start:
+        next_num = bc.parse_doc_id_start(args.doc_id_start)
+    else:
+        nums = [int(m.group(1)) for item in used_ids if (m := re.match(r"^book-(\d+)$", item))]
+        next_num = max(nums, default=0) + 1
+    assigned_ids: set[str] = set()
+
+    def allocate_doc_id(path: Path) -> str:
+        nonlocal next_num
+        if path.exists():
+            old = bc.read_frontmatter(path).get("doc_id")
+            if isinstance(old, str) and re.match(r"^book-\d+$", old) and old not in assigned_ids:
+                assigned_ids.add(old)
+                used_ids.add(old)
+                return old
+        while True:
+            candidate = bc.next_doc_id("book", next_num)
+            next_num += 1
+            if candidate not in used_ids and candidate not in assigned_ids:
+                assigned_ids.add(candidate)
+                used_ids.add(candidate)
+                return candidate
+
+    def existing_or_new(path: Path, field: str, default: str) -> str:
+        if path.exists():
+            old = bc.read_frontmatter(path).get(field)
+            if isinstance(old, str) and old.strip():
+                return old
+        return default
+
+    def file_values(path: Path, summary: str) -> dict:
+        return {
+            "title": title,
+            "pdf": f"[[{pdf_ref_name}]]",
+            "doc_id": allocate_doc_id(path),
+            "doc_type": "book",
+            "author": book_meta.get("author", ""),
+            "publisher": book_meta.get("publisher", ""),
+            "published_date": book_meta.get("published_date", ""),
+            "edition": book_meta.get("edition", ""),
+            "created": existing_or_new(path, "created", now),
+            "updated": existing_or_new(path, "updated", now),
+            "summary": summary,
+            "tags": book_meta.get("tags", []),
+        }
+
+    now = bc.format_timestamp()
 
     # PDF：主用 <书名>.pdf；有 OCR 文字层时原件另存 <书名>-原稿.pdf
     text_layer_src = find_text_layer(args.text_layer_pdf)
@@ -1132,6 +1390,8 @@ def main(argv: list[str] | None = None) -> int:
     # 分文件
     chapter_files: list[dict] = []
     total_images = 0
+    total_footnotes = 0
+    footnote_warnings: list[str] = []
     missing_images: list[str] = []
     for index, chapter in enumerate(chapters):
         start = chapter["start"]
@@ -1145,6 +1405,10 @@ def main(argv: list[str] | None = None) -> int:
             split_warnings.append(f"章节「{chapter['title']}」起始页 {start} 没有可输出的内容，已跳过")
             continue
         file_items = normalize_chapter_items(file_items, chapter.get("toc_title") or chapter["title"])
+        file_items, fn_stats = convert_chapter_footnotes(file_items)
+        total_footnotes += int(fn_stats.get("notes", 0))
+        for warning in fn_stats.get("warnings", []):
+            footnote_warnings.append(f"{chapter['file']}：{warning}")
         chapter["headings"] = collect_headings(file_items)
         if chapter["headings"]:
             chapter["title"] = chapter["headings"][0]["text"]
@@ -1163,9 +1427,25 @@ def main(argv: list[str] | None = None) -> int:
         for item in missing:
             if item not in missing_images:
                 missing_images.append(item)
-        frontmatter = f'---\npdf: "[[{pdf_ref_name}]]"\n---\n\n'
-        full_md = frontmatter + body_md + "\n"
         path = out / chapter["file"]
+        summary = existing_or_new(path, "summary", "")
+        if not summary:
+            summary = str(
+                summaries.get(chapter["file"])
+                or summaries.get(chapter["title"])
+                or ""
+            ).strip()
+        if not summary:
+            summary = bc.extractive_summary(body_md)
+        if not summary:
+            summary = f"《{title}》章节：{chapter['title']}。"
+        full_md = bc.render_book_markdown(
+            template_fields,
+            file_values(path, summary),
+            "\n" + body_md + "\n",
+            title,
+            now,
+        )
         path.write_text(full_md, encoding="utf-8")
         anchor_pages = parse_anchor_pages(body_md)
         printed_pages = parse_printed_pages(body_md)
@@ -1225,8 +1505,20 @@ def main(argv: list[str] | None = None) -> int:
                     sub_label += f" · 印刷页 p.{printed_sub}"
                 index_lines.append(f"  - [[{link_name}#{link_heading}|{link_heading}]] — {sub_label}")
     index_lines.append("")
-    index_frontmatter = f'---\npdf: "[[{pdf_ref_name}]]"\n---\n\n'
-    (out / "00-可跳转目录.md").write_text(index_frontmatter + "\n".join(index_lines), encoding="utf-8")
+    index_path = out / "00-可跳转目录.md"
+    index_summary = existing_or_new(index_path, "summary", "")
+    if not index_summary:
+        index_summary = str(summaries.get(index_path.name, "") or "").strip()
+    if not index_summary:
+        index_summary = f"《{title}》可跳转目录，按原书结构列出章节、PDF 页码与印刷页码。"
+    index_md = bc.render_book_markdown(
+        template_fields,
+        file_values(index_path, index_summary),
+        "\n" + "\n".join(index_lines),
+        title,
+        now,
+    )
+    index_path.write_text(index_md, encoding="utf-8")
 
     # book.json
     files_json = []
@@ -1281,8 +1573,13 @@ def main(argv: list[str] | None = None) -> int:
         f"- 不转成正文的页（skippedPages）：{skipped_ranges if skipped_ranges else '无'}",
         f"- 正文锚点覆盖：{len(covered_set & set(required_pages))}/{len(required_pages)} 页" + ("（全覆盖）" if not missing_pages else f"，缺：{missing_pages[:50]}"),
         f"- 图片：已复制 {total_images} 张到 attachments/<笔记名>/，每篇笔记内按 image-001… 编号" + (f"；缺失 {len(missing_images)} 张：{missing_images[:20]}" if missing_images else ""),
+        f"- 脚注：按 Markdown 脚注写法整理 {total_footnotes} 条（正文 `[^n]`，定义集中在文末 `---` 之后，不写注释标题）" + (f"；提示：{'；'.join(footnote_warnings[:20])}" if footnote_warnings else ""),
         f"- 书的配对信息：attachments/book.json",
+        f"- 书籍卡模板：{template_path}",
+        f"- 元数据来源：{'；'.join(meta_sources) if meta_sources else '未找到同目录同名 Markdown，也未读到 PDF 元数据'}",
     ]
+    for warning in meta_warnings:
+        report.append(f"- **待补元数据**：{warning}")
     for warning in split_warnings:
         report.append(f"- 提示：{warning}")
     if estimated_pages:

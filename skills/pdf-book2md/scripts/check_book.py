@@ -6,10 +6,11 @@
       ├─ 00-可跳转目录.md、01-xxx.md …
       ├─ <书名>.pdf            主用 PDF（有 OCR 文字层时是文字层版本，否则原件）
       ├─ <书名>-原稿.pdf       有 OCR 文字层时的原始底稿
-      ├─ 读书笔记/              疑字清单、AI 校注与疑字图
+      ├─ 读书笔记/              按需才有：疑字清单、AI 校注、疑字图与额外散文件
       │    ├─ <书名>_疑字清单.md
       │    ├─ <书名>_AI校注.md
       │    └─ 疑字图/C00012.png …
+      ├─ <原目录已有的主题子目录>/  如 _名词解释/：原样保留在根目录，不放进 读书笔记/
       └─ attachments/
            ├─ book.json
            └─ <笔记名>/image-001.jpg …
@@ -25,12 +26,86 @@ import re
 import sys
 from pathlib import Path
 
+import book_card as bc
+
 PAGE_RE = re.compile(r"<!--pdf-page\.(\d+)-->")
 FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
 PDF_FIELD_RE = re.compile(r"^pdf\s*:\s*[\"']?\[\[(.+?)\]\][\"']?\s*$", re.M)
 IMAGE_MD_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 IMAGE_HTML_RE = re.compile(r"<img\b[^>]*?\bsrc=[\"']([^\"']+)[\"']", re.IGNORECASE)
 IMAGE_NAME_RE = re.compile(r"^image-\d{3,}\.[A-Za-z0-9]+$")
+FN_DEF_LINE_RE = re.compile(r"^\[\^(\d+)\]:[ \t]*(.*)$")
+FN_DEF_START_RE = re.compile(r"^\[\^(\d+)\]:")
+FN_REF_RE = re.compile(r"\[\^(\d+)\](?!:)")
+NOTE_HEADING_RE = re.compile(r"^#{1,6}\s*(?:注释|注|註釋|注釋|註解|注文)\s*$")
+ANCHOR_ONLY_RE = re.compile(r"^(?:<!--pdf-page\.\d+-->(?:<!--p\.[^>]*-->)?[ \t]*)+$")
+
+
+def check_footnotes(body: str, label: str, errors: list[str], warnings: list[str], prev_last: int | None) -> int | None:
+    """校验 anchors.md 第三节的 Markdown 脚注写法，返回本文件最后一条脚注编号。"""
+    lines = body.splitlines()
+    def_lines = [(i, FN_DEF_LINE_RE.match(line)) for i, line in enumerate(lines) if FN_DEF_LINE_RE.match(line)]
+    if not def_lines:
+        if FN_REF_RE.search(body):
+            errors.append(f"{label}: 正文里有 [^n] 脚注引用，但文末没有 [^n]: 脚注定义")
+        return prev_last
+
+    first_idx = def_lines[0][0]
+    prose = "\n".join(lines[:first_idx])
+    for i, line in enumerate(lines[:first_idx]):
+        if NOTE_HEADING_RE.match(line.strip()):
+            errors.append(f"{label}: 脚注区不要写注释标题（{line.strip()}），直接把 [^n]: 定义放在文末 --- 之后")
+            break
+
+    sep = first_idx - 1
+    while sep >= 0 and (not lines[sep].strip() or ANCHOR_ONLY_RE.match(lines[sep].strip())):
+        sep -= 1
+    if sep < 0 or lines[sep].strip() != "---":
+        errors.append(f"{label}: 脚注定义前缺少文末分隔线 ---（脚注定义应集中放在文末 --- 之后）")
+
+    for line in lines[first_idx:]:
+        stripped = line.strip()
+        if not stripped or FN_DEF_START_RE.match(line) or line.startswith(("    ", "\t")) or ANCHOR_ONLY_RE.match(stripped):
+            continue
+        errors.append(f"{label}: 脚注区里出现不属于 [^n]: 定义的内容：{stripped[:30]}")
+        break
+
+    def_nums: list[int] = []
+    for i, m in def_lines:
+        if m is None:
+            continue
+        num = int(m.group(1))
+        content = m.group(2).strip()
+        def_nums.append(num)
+        if not content:
+            errors.append(f"{label}: 脚注定义 [^{num}]: 内容为空")
+        elif content.startswith("<!--"):
+            errors.append(f"{label}: 脚注定义 [^{num}]: 开头不写页码锚点，锚点只保留在跨页接缝处")
+    duplicates = sorted({n for n in def_nums if def_nums.count(n) > 1})
+    if duplicates:
+        errors.append(f"{label}: 脚注定义编号重复：{[f'[^{n}]' for n in duplicates]}")
+    if def_nums and def_nums == sorted(def_nums) and len(set(def_nums)) == len(def_nums):
+        expected_first = 1 if prev_last is None else prev_last + 1
+        if def_nums[0] not in (1, expected_first):
+            errors.append(f"{label}: 脚注编号应从 [^1] 或接上一文件的 [^{expected_first}] 开始，实际是 [^{def_nums[0]}]")
+        elif def_nums != list(range(def_nums[0], def_nums[0] + len(def_nums))):
+            errors.append(f"{label}: 脚注编号不连续：{def_nums[:12]}")
+    elif def_nums:
+        errors.append(f"{label}: 脚注定义编号应按正文顺序递增：{def_nums[:12]}")
+
+    ref_nums = [int(m.group(1)) for m in FN_REF_RE.finditer(prose)]
+    ref_set = set(ref_nums)
+    def_set = set(def_nums)
+    missing_defs = sorted(ref_set - def_set)
+    unused_defs = sorted(def_set - ref_set)
+    if missing_defs:
+        errors.append(f"{label}: 正文引用了脚注但没有对应定义：{'、'.join(f'[^{n}]' for n in missing_defs)}")
+    if unused_defs:
+        warnings.append(f"{label}: 脚注定义在正文里没有引用（请人工核对原书这条注释标在哪）：{'、'.join(f'[^{n}]' for n in unused_defs)}")
+    repeated = sorted({n for n in ref_nums if ref_nums.count(n) > 1})
+    if repeated:
+        warnings.append(f"{label}: 正文同一脚注编号被引用多次：{'、'.join(f'[^{n}]' for n in repeated)}")
+    return max(def_nums) if def_nums else prev_last
 
 
 def body_after_frontmatter(text: str) -> str:
@@ -48,7 +123,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验新方案书文件夹")
     parser.add_argument("book_dir")
     parser.add_argument("--allow-partial", action="store_true", help="允许未覆盖全书（试跑用）")
+    parser.add_argument("--template", help="书籍卡模板路径（默认读 .env.local 的 PDF_BOOK2MD_TEMPLATE）")
+    parser.add_argument("--vault", help="知识库根目录（用于校验 doc_id 全局唯一；默认读 PDF_BOOK2MD_VAULT）")
     args = parser.parse_args(argv)
+
+    try:
+        template_path, template_fields = bc.load_template(args.template)
+    except bc.BookCardError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    template_keys = [field["key"] for field in template_fields]
+    vault = bc.resolve_vault_path(args.vault)
+    vocab = bc.load_tag_vocab(vault)
+    doc_id_seen: dict[str, list[str]] = {}
 
     root = Path(args.book_dir).resolve()
     errors: list[str] = []
@@ -65,15 +152,15 @@ def main(argv: list[str] | None = None) -> int:
     book = json.loads(book_json_path.read_text(encoding="utf-8"))
     book_title = str(book.get("title") or root.name)
 
-    # 根目录只放书本身：PDF、章节/目录 Markdown、读书笔记/、attachments/
-    allowed_root_dirs = {"attachments", "读书笔记"}
+    # 根目录只放书本身：PDF、章节/目录 Markdown、attachments/，以及按需创建的 读书笔记/；
+    # 原目录已有的主题子目录（如 _名词解释/）原样保留在根目录，不放进 读书笔记/，不算错。
+    # 根目录的散文件仍只允许 PDF 与 Markdown，其余应放到 读书笔记/。
     for child in root.iterdir():
         if child.name.startswith("."):
             continue
         if child.is_dir():
-            if child.name not in allowed_root_dirs:
-                errors.append(f"根目录不应有子目录 {child.name}/（书 PDF、章节 Markdown、00-可跳转目录 以外的文件请放到 读书笔记/）")
-        elif child.suffix.lower() not in {".pdf", ".md"}:
+            continue
+        if child.suffix.lower() not in {".pdf", ".md"}:
             errors.append(f"根目录不应有文件 {child.name}（书 PDF、章节 Markdown、00-可跳转目录 以外的文件请放到 读书笔记/）")
 
     # 读书笔记/：疑字清单与校注按 <书名>_疑字清单.md、<书名>_AI校注.md 命名
@@ -141,21 +228,60 @@ def main(argv: list[str] | None = None) -> int:
     if not entries:
         errors.append("book.json 的 files 为空")
 
+    checked_paths: set[Path] = set()
+
     def check_frontmatter(path: Path, label: str) -> str:
         text = path.read_text(encoding="utf-8")
-        fm = FRONTMATTER_RE.match(text)
-        if not fm:
+        checked_paths.add(path.resolve())
+        fields, _ = bc.parse_frontmatter_text(text)
+        if not fields:
             errors.append(f"{label}: 缺少 frontmatter")
+            return text
+        keys = [field["key"] for field in fields]
+        if keys != template_keys:
+            missing = [key for key in template_keys if key not in keys]
+            extra = [key for key in keys if key not in template_keys]
+            detail = []
+            if missing:
+                detail.append("缺少 " + "、".join(missing))
+            if extra:
+                detail.append("多出 " + "、".join(extra))
+            if not missing and not extra:
+                detail.append("字段顺序与模板不一致")
+            errors.append(f"{label}: frontmatter 字段不符合模板（{'；'.join(detail)}）")
+        values = {field["key"]: field["value"] for field in fields}
+
+        pdf_value = values.get("pdf", "")
+        pdf_match = re.match(r"^\[\[(.+?)\]\]$", str(pdf_value).strip())
+        if not pdf_match:
+            errors.append(f"{label}: frontmatter pdf 应为 \"[[...]]\"")
         else:
-            pdf_match = PDF_FIELD_RE.search(fm.group(1))
-            if not pdf_match:
-                errors.append(f"{label}: frontmatter 缺少 pdf: \"[[...]]\"")
-            else:
-                link = pdf_match.group(1)
-                if not (root / link).exists() and not list(root.glob(Path(link).name)):
-                    errors.append(f"{label}: frontmatter pdf 指向不存在的文件 {link}")
-                elif Path(link).name != pdf_name:
-                    errors.append(f"{label}: frontmatter pdf 应指向 {pdf_name}，实际 {link}")
+            link = pdf_match.group(1)
+            if not (root / link).exists() and not list(root.glob(Path(link).name)):
+                errors.append(f"{label}: frontmatter pdf 指向不存在的文件 {link}")
+            elif Path(link).name != pdf_name:
+                errors.append(f"{label}: frontmatter pdf 应指向 {pdf_name}，实际 {link}")
+
+        title_value = str(values.get("title", "")).strip()
+        if title_value != book_title:
+            errors.append(f"{label}: title 应为书名 {book_title}，实际 {title_value or '空'}")
+        if str(values.get("doc_type", "")).strip() != "book":
+            errors.append(f"{label}: doc_type 应为 book，实际 {values.get('doc_type') or '空'}")
+        doc_id = str(values.get("doc_id", "")).strip()
+        if not re.match(r"^[a-z]+-\d{4}$", doc_id):
+            errors.append(f"{label}: doc_id 缺失或格式不对：{doc_id or '空'}")
+        else:
+            doc_id_seen.setdefault(doc_id, []).append(label)
+        tags = values.get("tags", [])
+        if not isinstance(tags, list):
+            errors.append(f"{label}: tags 必须是 YAML 列表")
+        elif vocab:
+            canonical = set(vocab.values())
+            for tag in tags:
+                if tag not in canonical:
+                    errors.append(f"{label}: tags 含非规范标签或别名：{tag}")
+        if not str(values.get("summary", "")).strip():
+            warnings.append(f"{label}: summary 为空")
         return text
 
     index_note = book.get("indexNote")
@@ -170,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     file_pages: dict[str, list[int]] = {}
     referenced_images: set[Path] = set()
     prev_end = 0
+    prev_footnote_last: int | None = None
     for entry in entries:
         rel = entry["path"] if isinstance(entry, dict) else str(entry)
         path = root / rel
@@ -178,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         text = check_frontmatter(path, rel)
         body = body_after_frontmatter(text)
+        prev_footnote_last = check_footnotes(body, rel, errors, warnings, prev_footnote_last)
         pages = [int(m.group(1)) for m in PAGE_RE.finditer(body)]
         file_pages[rel] = pages
         if not pages:
@@ -221,6 +349,21 @@ def main(argv: list[str] | None = None) -> int:
                 warnings.append(f"{rel}: 图片文件名不是 image-001.jpg 这种编号形式：{image_path.name}")
             if image_path.parent != (root / "attachments" / stem).resolve():
                 errors.append(f"{rel}: 图片没放在自己的文件夹 attachments/{stem}/ 下：{ref}")
+
+    # 根目录其余 Markdown（如 <书名>.md 书籍卡）也要符合模板；attachments/ 下的文件不检查也不修改
+    for path in sorted(root.glob("*.md")):
+        if path.resolve() not in checked_paths:
+            check_frontmatter(path, path.name)
+
+    for doc_id, labels in doc_id_seen.items():
+        if len(labels) > 1:
+            errors.append(f"doc_id 在本书中重复：{doc_id} → {'、'.join(labels)}")
+    if vault and vault.exists():
+        global_ids = bc.collect_doc_ids([vault])
+        for doc_id in doc_id_seen:
+            holders = global_ids.get(doc_id, [])
+            if len(holders) > 1:
+                errors.append(f"doc_id 在知识库中重复：{doc_id} → {'、'.join(str(p) for p in holders)}")
 
     attachments_dir = root / "attachments"
     if attachments_dir.is_dir():

@@ -20,6 +20,12 @@ tests/fixtures/**/*.pdf
 tests/fixtures/**/__pycache__/
 tests/fixtures/**/*.pyc
 
+# 本机配置（含个人绝对路径，绝不提交）
+.env
+.env.local
+.env.*.local
+!.env.example
+
 # Obsidian 插件
 node_modules/
 dist/
